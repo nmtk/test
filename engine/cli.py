@@ -178,7 +178,8 @@ def _cmd_sync_data(args: argparse.Namespace) -> int:
     keyless_failures: list[str] = []
     for r in results:
         if r.ok:
-            print(f"  ok   {r.source:<8} {r.symbol:<10} {r.timeframe:<4} rows={r.rows_total}")
+            thin = f"  thin={r.thin_buckets}" if r.thin_buckets else ""
+            print(f"  ok   {r.source:<8} {r.symbol:<10} {r.timeframe:<4} rows={r.rows_total}{thin}")
         else:
             failures += 1
             print(f"  FAIL {r.source:<8} {r.symbol:<10} {r.timeframe:<4} {r.error}")

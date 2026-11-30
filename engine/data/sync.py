@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 from engine.core.clock import timeframe_seconds
 from engine.core.config import DataSourceSpec, Settings, Universe
-from engine.data.resample import resample_ohlcv
+from engine.data.resample import bucket_coverage, min_bucket_bars, resample_ohlcv
 from engine.data.sources import FULL_SERIES_SOURCES, make_source
 from engine.data.store import OHLCVStore
 
@@ -40,6 +40,10 @@ class SyncResult:
     rows_total: int
     ok: bool
     error: str | None = None
+    #: Elapsed buckets a derived series had to skip for want of base bars. Reported
+    #: because the daily FX series died of exactly this and nothing said so for four
+    #: weeks — see engine/data/resample.py.
+    thin_buckets: int = 0
 
 
 # Timeframes holding released statistics rather than bars. These are always fetched in
@@ -87,6 +91,25 @@ def sync_series(
         return SyncResult(spec.source, spec.symbol, timeframe, 0, ok=False, error=str(exc))
 
 
+def _thin_bucket_count(base, base_tf: str, target_tf: str) -> int:
+    """Elapsed target buckets that held *some* base data but too little to aggregate.
+
+    Buckets holding nothing are excluded deliberately. A resampled range spans every
+    bucket between the first and last base bar, so for FX a third of all hourly buckets
+    are the weekend and overnight closes — counting those reported 9,260 "thin" hours on
+    a series in perfect health, which is exactly the kind of number nobody reads. What
+    deserves attention is a bucket where data exists and is still not enough: a feed
+    degrading, or a session shifting out from under the bucket boundaries.
+    """
+    ratio = timeframe_seconds(target_tf) // timeframe_seconds(base_tf)
+    if ratio <= 1:
+        return 0
+    buckets = bucket_coverage(base, base_tf, target_tf)
+    elapsed = buckets[buckets["elapsed"]]
+    partial = (elapsed["count"] > 0) & (elapsed["count"] < min_bucket_bars(ratio))
+    return int(partial.sum())
+
+
 def derive_series(
     store: OHLCVStore, source: str, symbol: str, base_tf: str, target_tf: str
 ) -> SyncResult:
@@ -97,7 +120,14 @@ def derive_series(
             return SyncResult(source, symbol, target_tf, 0, ok=False, error="no base data")
         resampled = resample_ohlcv(base, base_tf, target_tf)
         total = store.upsert(source, symbol, target_tf, resampled)
-        return SyncResult(source, symbol, target_tf, total, ok=True)
+        return SyncResult(
+            source,
+            symbol,
+            target_tf,
+            total,
+            ok=True,
+            thin_buckets=_thin_bucket_count(base, base_tf, target_tf),
+        )
     except Exception as exc:  # noqa: BLE001
         return SyncResult(source, symbol, target_tf, 0, ok=False, error=str(exc))
 
