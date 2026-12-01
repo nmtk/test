@@ -24,6 +24,7 @@ from engine.data.store import OHLCVStore
 from engine.execution.broker import intrabar_research_costs, research_costs
 from engine.features.context import ContextAugmenter
 from engine.gp.evolve import GPConfig
+from engine.orchestration.freshness import is_executable
 from engine.orchestration.population import Population, StrategyRecord
 from engine.orchestration.risk import can_short
 from engine.search.ensemble import discover_ensemble
@@ -159,6 +160,7 @@ def _record_for(
 
     metrics = _metrics(report, ppy, fee_bps=fee_bps, slippage_bps=slippage_bps)
     metrics["research_only"] = bool(research_only)
+    metrics["executable"] = is_executable(tf)
     base = dict(
         family=family,
         strategy=strat_name,
@@ -171,16 +173,19 @@ def _record_for(
     if not report.passed:
         return StrategyRecord(**base, status="candidate")
 
-    if research_only:
+    if research_only or not metrics["executable"]:
         # It passed, and it stays a candidate, because `incubating` is defined by a forward
-        # test this row will never be given: the promotion FSM skips research-only records
-        # before computing forward returns (no venue can fill them), so nothing would ever
-        # move it out again. Parking it in `incubating` would mean a row permanently
-        # labelled "awaiting a verdict" that is not awaiting anything, and it would inflate
-        # the incubating count — the number read as "strategies on their way to trading" —
-        # with rows that can never trade. The pass itself is not lost: it is recorded in
-        # metrics["passed"], which is how the report counts these separately and how
-        # shadow.py knows not to treat them as rejects.
+        # test this row will never be given. For a research-only series the promotion FSM
+        # skips the record before computing forward returns (no venue can fill it); for a
+        # non-executable timeframe this deployment never receives bars fresh enough to act
+        # on (see engine.orchestration.freshness: three scheduled runs a day leaves an
+        # hourly bar nine intervals old). Either way nothing would move the row out again.
+        # Parking it in `incubating` would mean a row permanently labelled "awaiting a
+        # verdict" that is not awaiting anything, and it would inflate the incubating
+        # count — the number read as "strategies on their way to trading" — with rows that
+        # cannot trade. The pass itself is not lost: it is recorded in metrics["passed"],
+        # which is how the report counts these separately and how shadow.py knows not to
+        # treat them as rejects.
         return StrategyRecord(**base, status="candidate")
 
     # The family is free (candidate, retired, or new), so tonight's pass takes it and the

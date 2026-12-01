@@ -9,12 +9,19 @@ from engine.data.store import OHLCVStore
 from engine.orchestration.champions import Allocation, Champions, save_champions
 
 HOUR_MS = 3_600_000
+DAY_MS = 86_400_000
 
 
 def _recent_hours(n: int) -> np.ndarray:
     """``n`` hourly timestamps ending at the most recently closed hour."""
     last = int(time.time() * 1_000) // HOUR_MS * HOUR_MS - HOUR_MS
     return last - (n - 1 - np.arange(n)) * HOUR_MS
+
+
+def _recent_days(n: int) -> np.ndarray:
+    """``n`` daily timestamps ending at the most recently closed UTC day."""
+    last = int(time.time() * 1_000) // DAY_MS * DAY_MS - DAY_MS
+    return last - (n - 1 - np.arange(n)) * DAY_MS
 
 
 @pytest.fixture
@@ -49,7 +56,16 @@ def paper_settings(tmp_path):
             "volume": 1.0,
         }
     )
-    OHLCVStore(settings.data_dir / "ohlcv").upsert("bitbank", "BTC/JPY", "1h", df)
+    store = OHLCVStore(settings.data_dir / "ohlcv")
+    store.upsert("bitbank", "BTC/JPY", "1h", df)
+    # The same series on a daily timeframe. Research and promotion tests need a timeframe
+    # this deployment can actually execute — at three scheduled runs a day an hourly bar is
+    # nine intervals stale, so a pass on 1h never reaches `incubating` (see
+    # engine.orchestration.freshness). The 1h series stays for the executor tests, which
+    # are about the order path and not about promotion.
+    daily = df.copy()
+    daily["ts"] = _recent_days(n)
+    store.upsert("bitbank", "BTC/JPY", "1d", daily)
     save_champions(
         settings.state_dir / "champions.json",
         Champions(

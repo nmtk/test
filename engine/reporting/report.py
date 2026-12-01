@@ -19,6 +19,7 @@ import pandas as pd
 from engine.core.config import Settings
 from engine.orchestration import state as state_io
 from engine.orchestration.champions import load_champions
+from engine.orchestration.freshness import is_executable
 from engine.orchestration.shadow import ShadowLedger
 
 # Plain-language descriptions of each strategy archetype (Japanese).
@@ -159,19 +160,33 @@ def _pipeline_section(state_dir: Path) -> list[str]:
     def _metrics(row) -> dict:
         return json.loads(row["metrics"]) if isinstance(row["metrics"], str) else row["metrics"]
 
+    def _executable(row) -> bool:
+        # Recomputed from the timeframe rather than read from metrics["executable"], so a
+        # row written before the rule existed is counted by today's rule, not by silence.
+        return is_executable(row["timeframe"])
+
     incubating = [r for r in rows if r["status"] == "incubating"]
     candidates = [r for r in rows if r["status"] == "candidate"]
     retired = [r for r in rows if r["status"] == "retired"]
-    # A research-only family can clear the gate but never trade (no venue carries the
-    # series), so it stays a candidate. Counting it as "rejected" would be as wrong as
-    # counting it as "incubating": it is a passing hypothesis that informs the archetypes
-    # and will never be promoted. It gets its own number rather than hiding in either.
-    research_passes = [r for r in candidates if _metrics(r).get("passed")]
+    # A passing family that can never be promoted stays a candidate, and counting it as
+    # "rejected" would be as wrong as counting it as "incubating": it is a hypothesis that
+    # cleared the gate and informs the archetypes. Two reasons put a row here, and they
+    # are different facts about the world, so they get separate numbers. *Research-only*:
+    # no venue carries the series (fred:DEXJPUS). *Not executable here*: this deployment
+    # never receives bars on that timeframe fresh enough to act on — at three scheduled
+    # runs a day an hourly bar is nine intervals stale (engine.orchestration.freshness).
+    # The first is permanent; the second would change with better scheduling.
+    passes = [r for r in candidates if _metrics(r).get("passed")]
+    research_passes = [r for r in passes if _metrics(r).get("research_only")]
+    unexecutable_passes = [
+        r for r in passes if not _metrics(r).get("research_only") and not _executable(r)
+    ]
     rejected = [r for r in candidates if not _metrics(r).get("passed")]
 
     out: list[str] = [
         f"_incubating: {len(incubating)} | rejected: {len(rejected)} | "
-        f"research-only passes: {len(research_passes)} | retired: {len(retired)}_",
+        f"research-only passes: {len(research_passes)} | "
+        f"non-executable passes: {len(unexecutable_passes)} | retired: {len(retired)}_",
         "",
     ]
     if not incubating:

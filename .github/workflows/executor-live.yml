@@ -30,6 +30,11 @@ jobs:
           python-version: "3.11"
           enable-cache: true
       - run: uv sync
+      # Fresh bars before a real-money decision, for the reason given in executor-paper.yml:
+      # scheduled delivery is sparse enough that the last data-sync can be 12 hours old, and
+      # the freshness guard would (correctly) decline every order.
+      - name: Sync bars for the symbols about to be traded
+        run: uv run trade sync-data --skip-source dukascopy
       - name: Promote (incubation/decay FSM)
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
@@ -52,6 +57,12 @@ jobs:
         run: uv run trade live-step
       - name: Report
         run: uv run trade report --mode live
+      # Note: the synced bars are deliberately NOT committed. data-sync is the only writer
+      # of data/ and is serialised by its own concurrency group; committing parquet from
+      # this job too would put two writers on the same binary files from two different
+      # groups, and a binary conflict cannot be rebased — the commit step would abort the
+      # run rather than guess. The sync is incremental, so re-fetching the last few bars
+      # each run costs seconds.
       - name: Commit state
         run: |
           git config user.name "trade-bot"

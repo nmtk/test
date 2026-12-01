@@ -28,9 +28,12 @@ from engine.core.killswitch import engage
 from engine.data.store import OHLCVStore
 from engine.orchestration.champions import Allocation, Champions, save_champions
 from engine.orchestration.freshness import (
+    EXECUTABLE_TIMEFRAMES,
     MAX_BAR_AGE_MULTIPLE,
     bar_age_intervals,
+    is_executable,
     is_stale,
+    worst_case_bar_age,
 )
 from engine.orchestration.orchestrator import run_step
 
@@ -171,6 +174,146 @@ def test_a_daily_bar_at_the_same_wall_clock_age_is_fine(paper_settings):
     assert r.stale == [] and r.n_orders == 1
 
 
+# -- which timeframes this deployment can trade at all ---------------------------------
+
+
+def test_the_executable_set_is_derived_from_the_measured_delivery_rate():
+    """Pinned, because the arithmetic is the argument and a silent change would hide it."""
+    assert sorted(EXECUTABLE_TIMEFRAMES) == ["1d", "1w", "4h"]
+
+
+@pytest.mark.parametrize(
+    "timeframe,expected",
+    [("1d", 1.3333), ("4h", 3.0), ("1h", 9.0), ("5m", 97.0)],
+)
+def test_the_worst_case_bar_age_per_timeframe(timeframe, expected):
+    assert worst_case_bar_age(timeframe) == pytest.approx(expected, rel=1e-3)
+
+
+def test_four_hour_bars_sit_exactly_on_the_boundary():
+    """Executable, and therefore intermittently declined by the guard. Both are true."""
+    assert is_executable("4h")
+    assert worst_case_bar_age("4h") == MAX_BAR_AGE_MULTIPLE
+
+
+def test_better_scheduling_would_make_hourly_executable():
+    """The limit is the deployment's, not the strategy's — so it is a parameter."""
+    assert not is_executable("1h")
+    assert is_executable("1h", runs_per_day=24.0)
+
+
+def test_a_pass_on_a_non_executable_timeframe_stays_a_candidate():
+    """`incubating` means "awaiting a verdict"; no verdict is coming for an hourly row."""
+    import types
+
+    from engine.search.research import _record_for
+
+    report = types.SimpleNamespace(
+        passed=True,
+        best_params={"lookback": 20},
+        dsr=0.99,
+        pbo=0.05,
+        spa_p=0.01,
+        cpcv_median=1.5,
+        sharpe_annual=2.0,
+        sharpe_per_bar=0.1,
+        mean_per_bar=0.001,
+        std_per_bar=0.01,
+        skew=0.0,
+        kurtosis=3.0,
+        max_drawdown=-0.05,
+        n_bars=1200,
+    )
+    kwargs = dict(
+        strat_name="tsmom",
+        symbol="BTC/JPY",
+        source="bitbank",
+        ppy=365.0,
+        last_ts=1_000,
+        existing=None,
+        research_only=False,
+    )
+    hourly = _record_for(report, family="tsmom:BTC/JPY:1h", tf="1h", **kwargs)
+    assert hourly.status == "candidate"
+    assert hourly.incubation_start_ts is None, "no clock, because no verdict is coming"
+    assert hourly.metrics["passed"] is True, "the pass itself must not be lost"
+    assert hourly.metrics["executable"] is False
+
+    daily = _record_for(report, family="tsmom:BTC/JPY:1d", tf="1d", **kwargs)
+    assert daily.status == "incubating" and daily.metrics["executable"] is True
+
+
+def test_an_existing_hourly_row_is_released_by_the_fsm(tmp_path):
+    """Rows written before the rule existed must be let go, not left to sit forever."""
+    import dataclasses
+
+    from engine.core.config import load_settings
+    from engine.orchestration.population import Population, StrategyRecord
+    from engine.orchestration.promotion import PromotionConfig, promote_step
+
+    base = load_settings()
+    settings = dataclasses.replace(base, state_dir=tmp_path / "state")
+    (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+    population = Population(settings.state_dir / "population.db")
+    population.upsert(
+        StrategyRecord(
+            family="ensemble:XRP/JPY:1h",
+            strategy="tsmom",
+            symbol="XRP/JPY",
+            source="bitbank",
+            timeframe="1h",
+            params={"lookback": 20},
+            status="incubating",
+            metrics={"ppy": 8760.0, "n": 30000, "sharpe_per_bar": 0.05, "research_only": False},
+            incubation_start_ts=1_700_000_000_000,
+        )
+    )
+    population.close()
+
+    summary = promote_step(settings, cfg=PromotionConfig())
+    assert summary.n_unexecutable == 1
+    assert (summary.n_promoted, summary.n_rejected, summary.n_invalidated) == (0, 0, 0)
+
+    population = Population(settings.state_dir / "population.db")
+    try:
+        row = population.get("ensemble:XRP/JPY:1h")
+    finally:
+        population.close()
+    assert row["status"] == "candidate" and row["incubation_start_ts"] is None
+
+
+def test_the_report_counts_non_executable_passes_separately(tmp_path):
+    """Three different facts, three different numbers."""
+    from engine.orchestration.population import Population, StrategyRecord
+    from engine.reporting.report import _pipeline_section
+
+    population = Population(tmp_path / "population.db")
+    rows = [
+        ("ensemble:DEXJPUS:1d", "DEXJPUS", "1d", True, True),  # research-only pass
+        ("ensemble:XRP/JPY:1h", "XRP/JPY", "1h", True, False),  # not executable here
+        ("ensemble:BTC/JPY:1d", "BTC/JPY", "1d", False, False),  # a real reject
+    ]
+    for family, symbol, timeframe, passed, research_only in rows:
+        population.upsert(
+            StrategyRecord(
+                family=family,
+                strategy="ensemble",
+                symbol=symbol,
+                source="fred" if research_only else "bitbank",
+                timeframe=timeframe,
+                params={},
+                status="candidate",
+                metrics={"passed": passed, "research_only": research_only, "ppy": 365.0},
+            )
+        )
+    population.close()
+
+    headline = _pipeline_section(tmp_path)[0]
+    assert "rejected: 1" in headline
+    assert "research-only passes: 1" in headline
+    assert "non-executable passes: 1" in headline
+
+
 def test_the_live_executor_applies_the_same_rule():
     """Checked at the seam both executors share rather than by driving a broker."""
     import inspect
@@ -182,3 +325,85 @@ def test_the_live_executor_applies_the_same_rule():
     assert "stale=sorted(stale)" in source, "and must report which symbols it declined"
     params = inspect.signature(live.run_live_step).parameters
     assert "now_ms" in params
+
+
+# -- positions left behind when the book shrinks ---------------------------------------
+
+
+def test_a_position_whose_strategy_left_the_book_is_closed(paper_settings):
+    """The book shrinking is routine — decay, a released champion, this timeframe rule.
+
+    reconcile_orders skips any symbol it has no instrument for, and the executors built
+    their instrument map from the book, so the position was left untouched *and* unmarked:
+    frozen at its last price, still counted in equity, and never closed.
+    """
+    _seed(paper_settings, last_ts=NOW - HOUR)
+    opened = run_step(paper_settings, mode="paper", now_ms=NOW)
+    assert opened.positions["BTC/JPY"] > 0.0
+
+    # The strategy is released: the book no longer carries BTC/JPY.
+    save_champions(
+        paper_settings.state_dir / "champions.json",
+        Champions(allocations=[], updated="released"),
+    )
+    r = run_step(paper_settings, mode="paper", now_ms=NOW)
+    assert r.n_orders == 1, "the orphan must be closed, not stranded"
+    assert r.positions == {}
+    assert r.note == "closed (left book): BTC/JPY"
+
+
+def test_an_orphan_is_closed_even_on_a_stale_price(paper_settings):
+    """Closing reduces risk, so it is done on the last known price — as the kill switch is."""
+    _seed(paper_settings, last_ts=NOW - HOUR)
+    run_step(paper_settings, mode="paper", now_ms=NOW)
+    save_champions(
+        paper_settings.state_dir / "champions.json",
+        Champions(allocations=[], updated="released"),
+    )
+    r = run_step(paper_settings, mode="paper", now_ms=NOW + 30 * DAY)
+    assert r.positions == {}
+    assert "closed (left book): BTC/JPY" in r.note
+
+
+def test_a_symbol_still_in_the_book_is_never_treated_as_an_orphan(paper_settings):
+    _seed(paper_settings, last_ts=NOW - HOUR)
+    run_step(paper_settings, mode="paper", now_ms=NOW)
+    r = run_step(paper_settings, mode="paper", now_ms=NOW)
+    assert "left book" not in r.note
+    assert r.positions["BTC/JPY"] > 0.0
+
+
+def test_an_orphan_the_universe_does_not_carry_is_named_not_hidden(paper_settings, tmp_path):
+    """It cannot be priced or ordered, so the one useful thing is to say so out loud."""
+    from engine.core.config import load_universe
+    from engine.data.store import OHLCVStore as _Store
+    from engine.orchestration.freshness import orphan_marks
+
+    class _Pos:
+        qty = 1.0
+
+    universe = load_universe(paper_settings.universe_path)
+    orphans = orphan_marks(_Store(tmp_path), {"DOGE/JPY": _Pos()}, {}, universe)
+    assert orphans.unpriceable == ("DOGE/JPY",)
+    assert orphans.symbols == ()
+    assert bool(orphans) is True
+
+
+def test_no_positions_means_no_orphans(paper_settings, tmp_path):
+    from engine.core.config import load_universe
+    from engine.data.store import OHLCVStore as _Store
+    from engine.orchestration.freshness import orphan_marks
+
+    orphans = orphan_marks(_Store(tmp_path), {}, {}, load_universe(paper_settings.universe_path))
+    assert bool(orphans) is False and orphans.symbols == ()
+
+
+def test_the_live_executor_visits_every_venue_not_only_booked_ones():
+    """Otherwise the last position at a venue is stranded when its allocation is released."""
+    import inspect
+
+    from engine.orchestration import live
+
+    source = inspect.getsource(live.run_live_step)
+    assert "by_venue.setdefault(entry.instrument.venue, [])" in source
+    assert "orphan_marks(" in source

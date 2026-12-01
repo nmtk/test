@@ -26,7 +26,7 @@ from engine.execution.broker import Broker, reconcile_orders
 from engine.features.context import ContextAugmenter
 from engine.orchestration import state as state_io
 from engine.orchestration.champions import load_champions
-from engine.orchestration.freshness import is_stale
+from engine.orchestration.freshness import is_stale, orphan_marks
 from engine.orchestration.orchestrator import (
     StepResult,
     _resolve_instrument,
@@ -98,10 +98,19 @@ def run_live_step(
     by_venue: dict[Venue, list] = defaultdict(list)
     for alloc in champions.allocations:
         by_venue[instruments[alloc.symbol].venue].append(alloc)
+    # Every venue the universe trades on is visited, not only the ones the book still has
+    # allocations at. A position whose strategy has left the book has to be closed, and
+    # when the *last* allocation at a venue is released — which is what retirement and a
+    # released champion both do — that venue would otherwise never be looked at again and
+    # the position would be stranded at the broker with nothing in the engine aware of it.
+    for entry in universe.entries:
+        by_venue.setdefault(entry.instrument.venue, [])
 
     total_orders = 0
     latest_ts = 0
     stale: set[str] = set()
+    orphaned: set[str] = set()
+    unpriceable: set[str] = set()
     equity_all: dict[str, float] = {}
     positions_all: dict[str, float] = {}
     new_fills: list = []
@@ -114,6 +123,11 @@ def run_live_step(
 
         marks, ts, weights, venue_stale = _marks_and_weights(store, allocs, augmenter, now_ms)
         stale |= venue_stale
+        orphans = orphan_marks(store, broker.get_positions(), v_instruments, universe, venue)
+        v_instruments = {**v_instruments, **orphans.instruments}
+        marks.update(orphans.marks)
+        orphaned |= set(orphans.symbols)
+        unpriceable |= set(orphans.unpriceable)
         if not marks:
             continue
         latest_ts = max(latest_ts, ts)
@@ -131,6 +145,8 @@ def run_live_step(
             # would flatten it on the stale price the guard just refused to act on.
             for symbol in venue_stale:
                 targets[symbol] = current[symbol].qty if symbol in current else 0.0
+        for symbol in orphans.symbols:
+            targets[symbol] = 0.0  # left the book: zero is the intended target
         orders = reconcile_orders(
             current,
             targets,
@@ -155,12 +171,18 @@ def run_live_step(
             state_io.equity_path(settings.state_dir, "live"), latest_ts, equity_all
         )
 
+    parts: list[str] = []
+    if orphaned:
+        parts.append("closed (left book): " + ",".join(sorted(orphaned)))
+    if unpriceable:
+        parts.append("UNPRICEABLE: " + ",".join(sorted(unpriceable)))
     if killed:
-        note = "flattened (kill switch)"
+        parts.insert(0, "flattened (kill switch)")
     elif stale:
-        note = "stale: " + ",".join(sorted(stale))
-    else:
-        note = "ok" if total_orders else "no trades"
+        parts.insert(0, "stale: " + ",".join(sorted(stale)))
+    elif not parts:
+        parts.append("ok" if total_orders else "no trades")
+    note = " | ".join(parts)
     return StepResult(
         mode="live",
         bar_ts_ms=latest_ts,

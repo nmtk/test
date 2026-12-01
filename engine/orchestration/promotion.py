@@ -41,6 +41,7 @@ from engine.orchestration.champions import (
     Champions,
     save_champions,
 )
+from engine.orchestration.freshness import is_executable
 from engine.orchestration.population import Population
 from engine.orchestration.risk import can_short
 from engine.portfolio.allocate import AllocationConfig, AllocInput, allocate
@@ -154,6 +155,7 @@ class PromotionSummary:
     n_rejected: int = 0
     n_untradeable: int = 0
     n_invalidated: int = 0  # released because the series changed under them
+    n_unexecutable: int = 0  # released because this deployment cannot trade the timeframe
     n_paper: int = 0
     n_champions_checked: int = 0
     n_retired: int = 0
@@ -439,6 +441,19 @@ def promote_step(settings: Settings, *, cfg: PromotionConfig | None = None) -> P
                 # not rest on one flag being right. The universe is the ground truth for
                 # what can be filled.
                 summary.n_untradeable += 1
+                continue
+            if not is_executable(rec["timeframe"]):
+                # This deployment never receives bars on this timeframe fresh enough to
+                # act on, so the forward test is measuring a rebalancing cadence the
+                # executor cannot perform — and the freshness guard already declines every
+                # order on it. Research is free to keep searching the family; what it must
+                # not do is hold a slot labelled "awaiting promotion" when no promotion is
+                # possible here. (Rows written before the rule existed come through this
+                # path once and are released.)
+                population.update_fields(
+                    rec["family"], status="candidate", incubation_start_ts=None
+                )
+                summary.n_unexecutable += 1
                 continue
             drift = history_drift(store, rec, rec.get("incubation_start_ts"))
             if drift is not None and drift > cfg.max_history_drift:

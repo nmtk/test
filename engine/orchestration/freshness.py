@@ -28,6 +28,7 @@ from last night's price and call the result a rehearsal.
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 
 from engine.core.clock import timeframe_seconds
 
@@ -53,3 +54,127 @@ def is_stale(
 ) -> bool:
     """Whether the newest bar is too old to size a position from."""
     return bar_age_intervals(last_ts_ms, timeframe, now_ms) > max_age_intervals
+
+
+#: Scheduled runs per day this deployment actually receives per workflow. Measured, not
+#: configured: over 2026-11-19..11-30 both ``executor-paper`` (cron: hourly, 24 asked)
+#: and ``data-sync`` (cron: every 30 minutes, 48 asked) were delivered 2-4 times a day.
+#: August managed 22 in a day, so the ceiling is the platform's and not the cron's.
+OBSERVED_RUNS_PER_DAY = 3.0
+
+#: Timeframes the engine may actually trade on, worked out below rather than listed.
+#: A venue rule belongs to the venue and is read from it (see risk.can_short); this one
+#: belongs to the deployment and cannot be read from anywhere, so it is derived from the
+#: measured delivery rate and pinned by a test.
+EXECUTABLE_TIMEFRAMES = frozenset()  # populated below
+
+
+def worst_case_bar_age(timeframe: str, runs_per_day: float = OBSERVED_RUNS_PER_DAY) -> float:
+    """Age in intervals of the newest bar at a typical executor run.
+
+    A bar that has only just closed is one interval old by its open timestamp, and the
+    data sync that fetched it ran, on average, ``24 / runs_per_day`` hours ago.
+    """
+    interval_h = timeframe_seconds(timeframe) / 3_600.0
+    return (interval_h + 24.0 / runs_per_day) / interval_h
+
+
+def is_executable(
+    timeframe: str,
+    *,
+    runs_per_day: float = OBSERVED_RUNS_PER_DAY,
+    max_age_intervals: float = MAX_BAR_AGE_MULTIPLE,
+) -> bool:
+    """Whether this deployment fires often enough to trade a timeframe at all.
+
+    At three deliveries a day the gap between runs is about eight hours, so:
+
+        1d   (24 + 8) / 24 = 1.3 intervals  -- comfortable
+        4h   ( 4 + 8) /  4 = 3.0 intervals  -- exactly at the limit
+        1h   ( 1 + 8) /  1 = 9.0 intervals  -- hopeless
+        5m   (observed 100+)                -- hopeless
+
+    which matches what the store shows: on 2026-11-30 the newest 1h bar was 12 intervals
+    old and the newest 4h bar 3.9. Four-hour bars therefore sit on the boundary and will
+    intermittently be declined by the freshness guard; hourly and five-minute bars are
+    never current enough to act on, so a strategy on one of them cannot be traded here
+    however well it validates.
+
+    Research still searches them. The 5m regime is the only one where a WEMOF-class
+    strategy is judgeable at all, and a verdict that cannot be acted on today is still a
+    verdict. What must not happen is a row sitting in ``incubating`` — read as "on its way
+    to trading" — awaiting a promotion this deployment can never grant it.
+    """
+    return worst_case_bar_age(timeframe, runs_per_day) <= max_age_intervals
+
+
+EXECUTABLE_TIMEFRAMES = frozenset(
+    tf for tf in ("5m", "15m", "1h", "4h", "1d", "1w") if is_executable(tf)
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Orphans:
+    """Positions held for a symbol that is no longer in the book."""
+
+    instruments: dict
+    marks: dict
+    unpriceable: tuple[str, ...]
+
+    def __bool__(self) -> bool:
+        return bool(self.instruments) or bool(self.unpriceable)
+
+    @property
+    def symbols(self) -> tuple[str, ...]:
+        return tuple(sorted(self.instruments))
+
+
+def orphan_marks(store, current: dict, book_instruments: dict, universe, venue=None) -> Orphans:
+    """Instruments and marks for held positions whose symbol has left the book.
+
+    ``reconcile_orders`` skips any symbol it has no instrument for, and the executors
+    build their instrument map from the book, so a position left behind by a book change
+    was untouched *and* unmarked: frozen at whatever price the broker last saw, still
+    counted in equity, and never closed. The promotion FSM shrinks the book routinely —
+    on decay, on a released champion, and now on a timeframe this deployment cannot
+    execute — so this is the normal case, not an edge one.
+
+    Leaving the book is what "no longer a champion" means, so an orphan is closed rather
+    than carried. Closing reduces risk, which is why it is done on the last known price
+    even when that price is stale, exactly as the kill switch is. A symbol the universe
+    does not carry cannot be priced or ordered at all; those are named in
+    ``unpriceable`` so a position that can only be closed by hand is visible instead of
+    silently immortal.
+
+    ``venue`` restricts the candidates to symbols the universe places at that venue. The
+    live executor walks one venue at a time, and without this a position belonging to the
+    *next* venue in the walk reads as an orphan of the current one and gets closed — which
+    is what happened the first time this was written, caught by a live test whose broker
+    stands in for every venue. The paper executor passes no venue: its single book holds
+    every symbol, so every position of it is a candidate.
+    """
+    instruments: dict = {}
+    marks: dict = {}
+    unpriceable: list[str] = []
+    for symbol, position in current.items():
+        if symbol in book_instruments or position.qty == 0.0:
+            continue
+        entry = next((e for e in universe.entries if e.instrument.symbol == symbol), None)
+        if venue is not None and (entry is None or entry.instrument.venue is not venue):
+            continue  # another venue's position, or not ours to price
+        price = None
+        if entry is not None:
+            for timeframe in sorted(entry.timeframes, key=timeframe_seconds):
+                bars = store.read(entry.live_source.source, symbol, timeframe)
+                if len(bars):
+                    price = float(bars["close"].iloc[-1])
+                    break
+        if entry is None or price is None or price <= 0.0:
+            unpriceable.append(symbol)
+            continue
+        # The universe entry carries the instrument, so no venue is guessed here. A symbol
+        # that is not in the universe has no instrument to guess from either, which is the
+        # whole reason it lands in `unpriceable`.
+        instruments[symbol] = entry.instrument
+        marks[symbol] = price
+    return Orphans(instruments, marks, tuple(sorted(unpriceable)))

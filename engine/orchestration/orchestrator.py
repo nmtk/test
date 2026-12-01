@@ -21,7 +21,7 @@ from engine.execution.paper import PaperBroker
 from engine.features.context import ContextAugmenter
 from engine.orchestration import state as state_io
 from engine.orchestration.champions import load_champions, paper_book_path
-from engine.orchestration.freshness import is_stale
+from engine.orchestration.freshness import is_stale, orphan_marks
 from engine.orchestration.risk import RiskLimits, apply_limits
 from engine.strategies import get_strategy
 
@@ -113,9 +113,24 @@ def run_step(
     universe = load_universe(settings.universe_path)
     store = OHLCVStore(settings.data_dir / "ohlcv")
 
-    instruments = {
+    book_instruments = {
         a.symbol: _resolve_instrument(a.symbol, a.source, universe) for a in champions.allocations
     }
+    # The broker is built knowing what it *holds*, not only what the book wants. A
+    # position whose strategy has left the book is routine — decay, a released champion, a
+    # timeframe this deployment cannot execute — and PaperBroker.get_positions() raises
+    # KeyError for a symbol missing from its instrument map, so an instrument map built
+    # from the book alone meant the engine could not so much as look at the position it
+    # was carrying.
+    acct_path = state_io.account_path(settings.state_dir, mode)
+    account = state_io.load_account(acct_path)
+    held = {
+        symbol: entry.instrument
+        for symbol in (account or {}).get("positions", {})
+        for entry in universe.entries
+        if entry.instrument.symbol == symbol
+    }
+    instruments = {**held, **book_instruments}
     broker = PaperBroker(
         instruments,
         dict(initial_cash or PAPER_INITIAL_CASH),
@@ -123,8 +138,14 @@ def run_step(
         fee_model=PAPER_FEE,
         slippage_bps=PAPER_SLIPPAGE_BPS,
     )
-    acct_path = state_io.account_path(settings.state_dir, mode)
-    broker.apply_state(state_io.load_account(acct_path))
+    broker.apply_state(account)
+
+    # Now that the positions can be read, decide which of them the book has abandoned.
+    # reconcile_orders skips any symbol it has no instrument for, so before this an
+    # orphan was left untouched *and* unmarked: frozen at its last price, still counted in
+    # equity, and never closed. Leaving the book is exactly what "no longer a champion"
+    # means, so the orphan is priced from the universe and closed.
+    orphans = orphan_marks(store, broker.get_positions(), book_instruments, universe)
 
     # Latest closed-bar marks + aggregated target weight per symbol. Bars get the same
     # ctx_* context columns research validated on, so champions see identical features.
@@ -152,6 +173,7 @@ def run_step(
         weight = float(get_strategy(alloc.strategy)(**alloc.params).weights(bars).iloc[-1])
         target_weights[alloc.symbol] += alloc.weight * weight
 
+    marks.update(orphans.marks)
     if not marks:
         return _finalize(
             broker, settings, mode, latest_ts, n_orders=0, killed=False, note="no data"
@@ -187,6 +209,12 @@ def run_step(
         # stale price the guard exists to refuse. Hold it explicitly instead.
         for symbol in stale:
             targets_qty[symbol] = current[symbol].qty if symbol in current else 0.0
+    # An orphan is the opposite case: its strategy has left the book, so zero is the
+    # intended target and the absent entry would have been right — except that without an
+    # instrument reconcile_orders skipped it entirely. Stated explicitly for the same
+    # reason, from the other direction.
+    for symbol in orphans.symbols:
+        targets_qty[symbol] = 0.0
 
     orders = reconcile_orders(
         current, targets_qty, instruments, bar_ts_ms=latest_ts, prefix=mode, ref_prices=marks
@@ -194,12 +222,16 @@ def run_step(
     for order in orders:
         broker.submit_order(order)
 
+    parts: list[str] = []
+    if orphans.symbols:
+        parts.append("closed (left book): " + ",".join(orphans.symbols))
+    if orphans.unpriceable:
+        parts.append("UNPRICEABLE: " + ",".join(orphans.unpriceable))
     if killed:
-        note = "flattened (kill switch)"
+        parts.insert(0, "flattened (kill switch)")
     elif stale:
-        note = "stale: " + ",".join(sorted(stale))
-    else:
-        note = "ok"
+        parts.insert(0, "stale: " + ",".join(sorted(stale)))
+    note = " | ".join(parts) if parts else "ok"
     return _finalize(
         broker,
         settings,

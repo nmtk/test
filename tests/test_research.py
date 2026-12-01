@@ -14,7 +14,7 @@ def test_run_research_incubates_passing_strategies(paper_settings):
         paper_settings,
         strategies=("tsmom",),
         symbols=["BTC/JPY"],
-        timeframes=["1h"],
+        timeframes=["1d"],
         trials=6,
         thresholds=LENIENT,
         min_bars=150,
@@ -23,7 +23,7 @@ def test_run_research_incubates_passing_strategies(paper_settings):
     assert summary.n_passed == 1  # lenient gate passes
 
     pop = Population(paper_settings.state_dir / "population.db")
-    rec = pop.get("tsmom:BTC/JPY:1h")
+    rec = pop.get("tsmom:BTC/JPY:1d")
     assert rec is not None
     # passed strategies enter incubation (NOT promoted straight to champion)
     assert rec["status"] == "incubating"
@@ -46,7 +46,7 @@ def test_a_second_night_holds_the_incumbent_instead_of_restarting_it(paper_setti
     kwargs = dict(
         strategies=("tsmom",),
         symbols=["BTC/JPY"],
-        timeframes=["1h"],
+        timeframes=["1d"],
         trials=6,
         thresholds=LENIENT,
         min_bars=150,
@@ -55,7 +55,7 @@ def test_a_second_night_holds_the_incumbent_instead_of_restarting_it(paper_setti
     assert (first.n_passed, first.n_held) == (1, 0)
 
     pop = Population(paper_settings.state_dir / "population.db")
-    before = pop.get("tsmom:BTC/JPY:1h")
+    before = pop.get("tsmom:BTC/JPY:1d")
     pop.close()
     assert before["status"] == "incubating"
 
@@ -65,7 +65,7 @@ def test_a_second_night_holds_the_incumbent_instead_of_restarting_it(paper_setti
     assert second.n_evaluated == 0, "and skipped before the search, so it costs nothing"
 
     pop = Population(paper_settings.state_dir / "population.db")
-    after = pop.get("tsmom:BTC/JPY:1h")
+    after = pop.get("tsmom:BTC/JPY:1d")
     pop.close()
     assert after["incubation_start_ts"] == before["incubation_start_ts"]
     assert after["params"] == before["params"]
@@ -80,12 +80,12 @@ def test_run_research_records_failures_as_candidates(paper_settings):
         paper_settings,
         strategies=("tsmom",),
         symbols=["BTC/JPY"],
-        timeframes=["1h"],
+        timeframes=["1d"],
         trials=6,
         thresholds=strict,
         min_bars=150,
     )
     assert summary.n_passed == 0
     pop = Population(paper_settings.state_dir / "population.db")
-    assert pop.get("tsmom:BTC/JPY:1h")["status"] == "candidate"
+    assert pop.get("tsmom:BTC/JPY:1d")["status"] == "candidate"
     pop.close()

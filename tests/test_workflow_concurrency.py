@@ -93,3 +93,38 @@ def test_the_nightly_still_runs_the_shadow_step():
     assert any("trade shadow" in r for r in runs)
     assert any("trade research" in r for r in runs)
     assert any("trade promote" in r for r in runs)
+
+
+def test_the_executors_sync_bars_before_deciding():
+    """Scheduled delivery is sparse and independent, so "the last sync" can be 12h old.
+
+    data-sync asks for 48 runs a day and executor-paper for 24; GitHub delivers about
+    three of each, on unrelated schedules. An executor run therefore routinely read bars
+    half a day old and the freshness guard declined every order — correctly, and
+    uselessly. Syncing inside the executor run makes the bars current at the moment the
+    decision is made, which is what makes a 4h strategy executable on this deployment.
+    """
+    import yaml
+
+    for name in ("executor-paper.yml", "executor-live.yml"):
+        workflow = yaml.safe_load((WORKFLOWS / name).read_text())
+        steps = [s for job in workflow["jobs"].values() for s in job["steps"]]
+        runs = [s.get("run", "") for s in steps]
+        sync = next((i for i, r in enumerate(runs) if "sync-data" in r), None)
+        decide = next(
+            (i for i, r in enumerate(runs) if "paper-step" in r or "live-step" in r), None
+        )
+        assert sync is not None, f"{name} does not sync bars before trading"
+        assert decide is not None and sync < decide, f"{name} syncs after it trades"
+        assert "--skip-source dukascopy" in runs[sync], (
+            f"{name} must skip the per-instrument-hour feed: it costs minutes and serves "
+            "only timeframes this deployment cannot execute"
+        )
+
+
+def test_the_executors_do_not_commit_bars():
+    """Two writers on the same binary files from two concurrency groups cannot be rebased."""
+    for name in ("executor-paper.yml", "executor-live.yml"):
+        text = (WORKFLOWS / name).read_text()
+        assert "git add state/" in text
+        assert "git add data/" not in text, f"{name} would race data-sync on parquet"

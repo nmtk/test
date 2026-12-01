@@ -12,12 +12,14 @@ from engine.orchestration.promotion import (
     promote_step,
 )
 
-# These tests run on 1h bars, where the production default of 60 forward *days* would mean
-# 1,440 bars. min_incubation_days is pinned to the 2.5 days that 60 hourly bars actually
-# span, so the bar count stays the binding constraint and these tests keep testing what
-# they are about. The duration rule itself is covered in test_forward_window_duration.
+# These tests run on 1d bars: the FSM only promotes a timeframe this deployment can
+# actually execute, and at three scheduled runs a day that rules out 1h and below (see
+# engine.orchestration.freshness). min_incubation_days is pinned to the 60 days that 60
+# daily bars span, so the bar count stays the binding constraint and these tests keep
+# testing what they are about. The duration rule itself is covered in
+# test_forward_window_duration.
 CFG = PromotionConfig(
-    min_incubation_bars=60, min_incubation_days=2.5, min_decay_bars=30, max_champions=4
+    min_incubation_bars=60, min_incubation_days=60.0, min_decay_bars=30, max_champions=4
 )
 
 
@@ -99,11 +101,11 @@ def _seed_bars(settings, kind="trend", n=400, seed=0):
     # trend: upward drift (tsmom earns) ; choppy: no drift + high noise (tsmom whipsaws)
     steps = rng.normal(0.002, 0.01, n) if kind == "trend" else rng.normal(0.0, 0.02, n)
     close = 100.0 * np.exp(np.cumsum(steps))
-    ts = np.arange(n) * 3_600_000 + 1_600_000_000_000
+    ts = np.arange(n) * 86_400_000 + 1_600_000_000_000
     df = pd.DataFrame(
         {"ts": ts, "open": close, "high": close, "low": close, "close": close, "volume": 1.0}
     )
-    OHLCVStore(settings.data_dir / "ohlcv").upsert("bitbank", "BTC/JPY", "1h", df)
+    OHLCVStore(settings.data_dir / "ohlcv").upsert("bitbank", "BTC/JPY", "1d", df)
     return int(ts[50])  # early start so the forward window is large
 
 
@@ -136,11 +138,11 @@ def test_promote_step_incubating_to_champion(tmp_path):
     pop = Population(settings.state_dir / "population.db")
     pop.upsert(
         StrategyRecord(
-            family="tsmom:BTC/JPY:1h",
+            family="tsmom:BTC/JPY:1d",
             strategy="tsmom",
             symbol="BTC/JPY",
             source="bitbank",
-            timeframe="1h",
+            timeframe="1d",
             params={"lookback": 20},
             status="incubating",
             metrics=_ref(),
@@ -154,7 +156,7 @@ def test_promote_step_incubating_to_champion(tmp_path):
     assert summary.n_champions == 1
 
     pop = Population(settings.state_dir / "population.db")
-    row = pop.get("tsmom:BTC/JPY:1h")
+    row = pop.get("tsmom:BTC/JPY:1d")
     assert row["status"] == "champion"
     assert row["champion_start_ts"] is not None
     pop.close()
@@ -168,11 +170,11 @@ def test_promote_step_retires_decayed_champion(tmp_path):
     # An absurd backtest Sharpe the forward can't possibly match -> decay via below-band.
     pop.upsert(
         StrategyRecord(
-            family="tsmom:BTC/JPY:1h",
+            family="tsmom:BTC/JPY:1d",
             strategy="tsmom",
             symbol="BTC/JPY",
             source="bitbank",
-            timeframe="1h",
+            timeframe="1d",
             params={"lookback": 20},
             status="champion",
             metrics=_ref(sharpe_per_bar=5.0, max_drawdown=-0.001),
@@ -186,5 +188,5 @@ def test_promote_step_retires_decayed_champion(tmp_path):
     assert summary.n_champions == 0
 
     pop = Population(settings.state_dir / "population.db")
-    assert pop.get("tsmom:BTC/JPY:1h")["status"] == "retired"
+    assert pop.get("tsmom:BTC/JPY:1d")["status"] == "retired"
     pop.close()

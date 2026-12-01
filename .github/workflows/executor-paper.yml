@@ -28,6 +28,18 @@ jobs:
           python-version: "3.11"
           enable-cache: true
       - run: uv sync
+      # Sync before deciding, not on whatever data-sync last happened to commit. The crons
+      # ask for 48 syncs and 24 executor runs a day; GitHub delivers about three of each,
+      # independently, so an executor run routinely found bars 12 hours old and the
+      # freshness guard declined every order (engine/orchestration/freshness.py). Syncing
+      # first makes the bars current at the moment the decision is made, which is what
+      # makes a 4h strategy executable here at all.
+      #
+      # Dukascopy is skipped: it costs one HTTP request per instrument-hour (minutes, not
+      # seconds), and its only instrument is USD/JPY on 5m/1h — timeframes this deployment
+      # cannot execute anyway. data-sync-fx keeps that series current for research.
+      - name: Sync bars for the symbols about to be traded
+        run: uv run trade sync-data --skip-source dukascopy
       - name: Promote (incubation/decay FSM)
         run: uv run trade promote
       - name: Paper step
@@ -38,6 +50,12 @@ jobs:
         run: uv run trade paper-step
       - name: Report
         run: uv run trade report
+      # Note: the synced bars are deliberately NOT committed. data-sync is the only writer
+      # of data/ and is serialised by its own concurrency group; committing parquet from
+      # this job too would put two writers on the same binary files from two different
+      # groups, and a binary conflict cannot be rebased — the commit step would abort the
+      # run rather than guess. The sync is incremental, so re-fetching the last few bars
+      # each run costs seconds.
       - name: Commit state
         run: |
           git config user.name "trade-bot"
