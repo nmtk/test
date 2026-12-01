@@ -219,6 +219,12 @@ def _write_bars(
 
 
 def _seed_incubating(settings, start_ts: int, *, sharpe_per_bar: float):
+    # ``n`` is the length of the series the gate scored, so for a row seeded against this
+    # store it is the bars at or before the clock. A fabricated value would make the row
+    # look as though its history had been rewritten underneath it, which promote_step now
+    # treats as a void verdict — see tests/test_history_drift.py.
+    bars = OHLCVStore(settings.data_dir / "ohlcv").read("bitbank", "BTC/JPY", "1d")
+    validated = int((bars["ts"] <= start_ts).sum())
     settings.state_dir.mkdir(parents=True, exist_ok=True)
     population = Population(settings.state_dir / "population.db")
     population.upsert(
@@ -233,7 +239,7 @@ def _seed_incubating(settings, start_ts: int, *, sharpe_per_bar: float):
             status="incubating",
             metrics={
                 "ppy": 365.0,
-                "n": 1200,
+                "n": validated,
                 "sharpe_per_bar": sharpe_per_bar,
                 "skew": 0.0,
                 "kurtosis": 3.0,

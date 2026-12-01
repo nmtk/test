@@ -61,10 +61,58 @@ class PromotionConfig:
     slippage_bps: float = 5.0
     max_champions: int = 8
     gross: float = 1.0
+    # Fraction of a row's validated history that may change under it before its gate
+    # verdict is treated as void. See :func:`history_drift`.
+    max_history_drift: float = 0.01
 
 
 # How many recent bars of forward returns to estimate allocation stats / correlations from.
 RECENT_ALLOC_BARS = 90
+
+
+def history_drift(store: OHLCVStore, record: dict, start_ts: int | None) -> float | None:
+    """How much of a row's validated history is no longer the series it validated on.
+
+    ``metrics["n"]`` is the length of the series the gate scored, and the store grows
+    forward, so for a healthy row
+
+        n + (bars newer than the clock) == len(series today)
+
+    holds *exactly* — measured across the whole live population, every untouched row sits
+    at a difference of zero. A non-zero difference means bars appeared in or vanished from
+    the historical part of the series since the verdict was reached, and the verdict was
+    about a series that no longer exists.
+
+    This is not hypothetical bookkeeping. The 5m-to-1d resampler used to delete any day
+    with a single missing base bar, so USD/JPY's daily series carried 501 bars where its
+    base covered ~840 days; repairing it added 333 bars *inside* the validated window of
+    ``ensemble:USD/JPY:1d``, whose params had been fitted — and whose reference Sharpe,
+    the band its forward test is judged against, had been measured — on the broken series.
+    Letting it continue would have compared forward returns on correct bars against a
+    band computed from corrupt ones, in either direction. Re-searching the family is the
+    only answer that means anything.
+
+    Returns the drift as a fraction of the validated bar count, or ``None`` when there is
+    nothing to compare (no recorded ``n``, no clock, or no stored bars).
+
+    Caveat, stated rather than papered over: bars *prepended* to a series — a deep history
+    backfill — count as drift too, although they cannot invalidate a measurement taken on
+    bars that are still there unchanged. Discriminating needs the first validated
+    timestamp, which older records do not carry. For the series that can actually be
+    promoted this does not arise: live venues are seeded once and then synced
+    incrementally, and the sources that *are* re-fetched whole (monthly statistics) are
+    research-only and never reach this check. A false positive costs one incubation cycle;
+    a false negative trades real capital on a verdict about different data.
+    """
+    metrics = record.get("metrics") or {}
+    validated = metrics.get("n")
+    if not validated or start_ts is None:
+        return None
+    bars = store.read(record["source"], record["symbol"], record["timeframe"])
+    if len(bars) == 0:
+        return None
+    forward = int((bars["ts"] > start_ts).sum())
+    return abs(int(validated) + forward - len(bars)) / float(validated)
 
 
 def venue_long_only(record: dict, universe) -> bool:
@@ -105,6 +153,7 @@ class PromotionSummary:
     n_promoted: int = 0
     n_rejected: int = 0
     n_untradeable: int = 0
+    n_invalidated: int = 0  # released because the series changed under them
     n_paper: int = 0
     n_champions_checked: int = 0
     n_retired: int = 0
@@ -391,6 +440,16 @@ def promote_step(settings: Settings, *, cfg: PromotionConfig | None = None) -> P
                 # what can be filled.
                 summary.n_untradeable += 1
                 continue
+            drift = history_drift(store, rec, rec.get("incubation_start_ts"))
+            if drift is not None and drift > cfg.max_history_drift:
+                # The series was rewritten under this row, so its gate verdict and the
+                # reference band its forward test is judged against describe data that is
+                # no longer there. Release the family to be searched again.
+                population.update_fields(
+                    rec["family"], status="candidate", incubation_start_ts=None
+                )
+                summary.n_invalidated += 1
+                continue
             fwd = forward_returns(
                 store,
                 rec,
@@ -417,6 +476,20 @@ def promote_step(settings: Settings, *, cfg: PromotionConfig | None = None) -> P
 
         for rec in population.list("champion"):
             summary.n_champions_checked += 1
+            drift = history_drift(store, rec, rec.get("incubation_start_ts"))
+            if drift is not None and drift > cfg.max_history_drift:
+                # A champion holds real capital on the strength of a verdict. If the data
+                # behind that verdict has been rewritten there is no verdict, so the row
+                # goes back to candidate and its allocation disappears on this same pass —
+                # the executors then flatten it, which is the conservative direction.
+                population.update_fields(
+                    rec["family"],
+                    status="candidate",
+                    incubation_start_ts=None,
+                    champion_start_ts=None,
+                )
+                summary.n_invalidated += 1
+                continue
             fwd = forward_returns(
                 store,
                 rec,

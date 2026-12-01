@@ -107,12 +107,18 @@ def _seed_bars(settings, kind="trend", n=400, seed=0):
     return int(ts[50])  # early start so the forward window is large
 
 
+#: Bars at or before the clock ``_seed_bars`` returns — what the gate would have scored,
+#: and therefore what ``metrics["n"]`` must say. A value inconsistent with the store reads
+#: as a history rewritten under the row and voids its verdict (tests/test_history_drift.py).
+SEEDED_VALIDATED_BARS = 51
+
+
 def _ref(**over):
     base = {
         "dsr": 0.99,
         "cpcv_median": 1.0,
         "sharpe_per_bar": 0.0,
-        "n": 200,
+        "n": SEEDED_VALIDATED_BARS,
         "skew": 0.0,
         "kurtosis": 3.0,
         "mean_per_bar": 0.0,

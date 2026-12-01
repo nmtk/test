@@ -165,8 +165,12 @@ def test_promote_step_writes_both_books_and_keeps_live_to_champions(tmp_path, mo
     # Start the clock at the newest stored bar, so the forward window is empty and the row
     # stays incubating. A start of 0 would make the whole history "forward", completing the
     # window instantly and demoting the row before it could reach either book.
-    last_ts = OHLCVStore(settings.data_dir / "ohlcv").last_ts("bitbank", "BTC/JPY", "1d")
+    store = OHLCVStore(settings.data_dir / "ohlcv")
+    last_ts = store.last_ts("bitbank", "BTC/JPY", "1d")
     assert last_ts is not None, "this test reads the repo's stored BTC/JPY bars"
+    # The gate scored every bar up to the clock, so that is what `n` must say. Anything
+    # else reads as a rewritten history and voids the verdict (tests/test_history_drift).
+    validated = len(store.read("bitbank", "BTC/JPY", "1d"))
 
     population = Population(settings.state_dir / "population.db")
     population.upsert(
@@ -180,7 +184,7 @@ def test_promote_step_writes_both_books_and_keeps_live_to_champions(tmp_path, mo
             status="incubating",
             metrics={
                 "ppy": 365.0,
-                "n": 1200,
+                "n": validated,
                 "sharpe_per_bar": 0.05,
                 "dsr": 0.99,
                 "fee_bps": 10.0,
