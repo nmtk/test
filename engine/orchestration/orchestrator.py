@@ -21,6 +21,7 @@ from engine.execution.paper import PaperBroker
 from engine.features.context import ContextAugmenter
 from engine.orchestration import state as state_io
 from engine.orchestration.champions import load_champions, paper_book_path
+from engine.orchestration.freshness import is_stale
 from engine.orchestration.risk import RiskLimits, apply_limits
 from engine.strategies import get_strategy
 
@@ -80,6 +81,9 @@ class StepResult:
     equity: dict[str, float] = field(default_factory=dict)
     positions: dict[str, float] = field(default_factory=dict)
     note: str = ""
+    #: Symbols whose newest bar was too old to size a position from. Their positions are
+    #: held and no order is placed on them.
+    stale: list[str] = field(default_factory=list)
 
 
 def _resolve_instrument(symbol: str, source: str, universe) -> Instrument:
@@ -102,6 +106,7 @@ def run_step(
     mode: str = "paper",
     initial_cash: dict[str, float] | None = None,
     limits: RiskLimits | None = None,
+    now_ms: int | None = None,
 ) -> StepResult:
     limits = limits or RiskLimits()
     champions = load_champions(paper_book_path(settings.state_dir))
@@ -126,13 +131,21 @@ def run_step(
     augmenter = ContextAugmenter.from_settings(settings, universe)
     marks: dict[str, float] = {}
     latest_ts = 0
+    stale: set[str] = set()
     target_weights: dict[str, float] = defaultdict(float)
     for alloc in champions.allocations:
         bars = store.read(alloc.source, alloc.symbol, alloc.timeframe)
         if len(bars) < 2:
             continue
+        last_bar_ts = int(bars["ts"].iloc[-1])
+        # The mark is kept even when stale: it is the last price anyone has, so equity has
+        # to be carried at it. What a stale bar must not do is produce an *order* — see
+        # engine.orchestration.freshness.
         marks[alloc.symbol] = float(bars["close"].iloc[-1])
-        latest_ts = max(latest_ts, int(bars["ts"].iloc[-1]))
+        latest_ts = max(latest_ts, last_bar_ts)
+        if is_stale(last_bar_ts, alloc.timeframe, now_ms):
+            stale.add(alloc.symbol)
+            continue
         bars = augmenter.augment(
             bars, source=alloc.source, symbol=alloc.symbol, timeframe=alloc.timeframe
         )
@@ -147,7 +160,9 @@ def run_step(
     broker.update_marks(marks)
     killed = is_engaged(settings.state_dir)
     if killed:
-        target_weights = dict.fromkeys(marks, 0.0)  # flatten everything
+        # Flattening reduces risk, so it is the one action worth taking on a stale mark:
+        # a position nobody is pricing is exactly what the kill switch exists to close.
+        target_weights = dict.fromkeys(marks, 0.0)
     else:
         target_weights = apply_limits(dict(target_weights), instruments, limits)
 
@@ -166,15 +181,34 @@ def run_step(
         current_qty = current[symbol].qty if symbol in current else 0.0
         targets_qty[symbol] = apply_no_trade_band(desired, current_qty, price, book_equity)
 
+    if not killed:
+        # reconcile_orders reads an absent target as a target of zero, so simply leaving a
+        # stale symbol out of the map would *flatten* it — a trade decided on the very
+        # stale price the guard exists to refuse. Hold it explicitly instead.
+        for symbol in stale:
+            targets_qty[symbol] = current[symbol].qty if symbol in current else 0.0
+
     orders = reconcile_orders(
         current, targets_qty, instruments, bar_ts_ms=latest_ts, prefix=mode, ref_prices=marks
     )
     for order in orders:
         broker.submit_order(order)
 
-    note = "flattened (kill switch)" if killed else "ok"
+    if killed:
+        note = "flattened (kill switch)"
+    elif stale:
+        note = "stale: " + ",".join(sorted(stale))
+    else:
+        note = "ok"
     return _finalize(
-        broker, settings, mode, latest_ts, n_orders=len(orders), killed=killed, note=note
+        broker,
+        settings,
+        mode,
+        latest_ts,
+        n_orders=len(orders),
+        killed=killed,
+        note=note,
+        stale=sorted(stale),
     )
 
 
@@ -187,6 +221,7 @@ def _finalize(
     n_orders: int,
     killed: bool,
     note: str,
+    stale: list[str] | None = None,
 ) -> StepResult:
     state_io.save_account(state_io.account_path(settings.state_dir, mode), broker)
     state_io.append_fills(state_io.fills_path(settings.state_dir, mode), broker.fills, bar_ts_ms)
@@ -200,4 +235,5 @@ def _finalize(
         equity=equity,
         positions={s: p.qty for s, p in broker.get_positions().items()},
         note=note,
+        stale=list(stale or []),
     )

@@ -26,6 +26,7 @@ from engine.execution.broker import Broker, reconcile_orders
 from engine.features.context import ContextAugmenter
 from engine.orchestration import state as state_io
 from engine.orchestration.champions import load_champions
+from engine.orchestration.freshness import is_stale
 from engine.orchestration.orchestrator import (
     StepResult,
     _resolve_instrument,
@@ -75,6 +76,7 @@ def run_live_step(
     broker_factory=None,
     canary: dict[Venue, float] | None = None,
     limits: RiskLimits | None = None,
+    now_ms: int | None = None,
 ) -> StepResult:
     """One live execution step. Returns immediately (no trading) unless live is enabled."""
     if not settings.live_enabled:
@@ -99,6 +101,7 @@ def run_live_step(
 
     total_orders = 0
     latest_ts = 0
+    stale: set[str] = set()
     equity_all: dict[str, float] = {}
     positions_all: dict[str, float] = {}
     new_fills: list = []
@@ -109,7 +112,8 @@ def run_live_step(
         if broker is None:  # keys not configured for this venue
             continue
 
-        marks, ts, weights = _marks_and_weights(store, allocs, augmenter)
+        marks, ts, weights, venue_stale = _marks_and_weights(store, allocs, augmenter, now_ms)
+        stale |= venue_stale
         if not marks:
             continue
         latest_ts = max(latest_ts, ts)
@@ -122,6 +126,11 @@ def run_live_step(
         book = _canary_equity(broker, current, marks, quote, canary.get(venue, 0.0))
 
         targets = _size_targets(weights, marks, current, book)
+        if not killed:
+            # reconcile_orders reads an absent target as zero, so omitting a stale symbol
+            # would flatten it on the stale price the guard just refused to act on.
+            for symbol in venue_stale:
+                targets[symbol] = current[symbol].qty if symbol in current else 0.0
         orders = reconcile_orders(
             current,
             targets,
@@ -146,7 +155,12 @@ def run_live_step(
             state_io.equity_path(settings.state_dir, "live"), latest_ts, equity_all
         )
 
-    note = "flattened (kill switch)" if killed else ("ok" if total_orders else "no trades")
+    if killed:
+        note = "flattened (kill switch)"
+    elif stale:
+        note = "stale: " + ",".join(sorted(stale))
+    else:
+        note = "ok" if total_orders else "no trades"
     return StepResult(
         mode="live",
         bar_ts_ms=latest_ts,
@@ -155,25 +169,40 @@ def run_live_step(
         equity=equity_all,
         positions=positions_all,
         note=note,
+        stale=sorted(stale),
     )
 
 
-def _marks_and_weights(store: OHLCVStore, allocs: list, augmenter: ContextAugmenter):
+def _marks_and_weights(
+    store: OHLCVStore, allocs: list, augmenter: ContextAugmenter, now_ms: int | None = None
+):
+    """Marks, newest bar, target weights, and the symbols too stale to have one.
+
+    A stale symbol keeps its mark — it is the last price anyone has, and the position has
+    to be carried at something — but contributes no weight, so no order is placed on it
+    and the position is held. See engine.orchestration.freshness for why this matters
+    more on the live path than anywhere else.
+    """
     marks: dict[str, float] = {}
     weights: dict[str, float] = defaultdict(float)
+    stale: set[str] = set()
     latest_ts = 0
     for alloc in allocs:
         bars = store.read(alloc.source, alloc.symbol, alloc.timeframe)
         if len(bars) < 2:
             continue
+        last_bar_ts = int(bars["ts"].iloc[-1])
         marks[alloc.symbol] = float(bars["close"].iloc[-1])
-        latest_ts = max(latest_ts, int(bars["ts"].iloc[-1]))
+        latest_ts = max(latest_ts, last_bar_ts)
+        if is_stale(last_bar_ts, alloc.timeframe, now_ms):
+            stale.add(alloc.symbol)
+            continue
         bars = augmenter.augment(
             bars, source=alloc.source, symbol=alloc.symbol, timeframe=alloc.timeframe
         )
         w = float(get_strategy(alloc.strategy)(**alloc.params).weights(bars).iloc[-1])
         weights[alloc.symbol] += alloc.weight * w
-    return marks, latest_ts, dict(weights)
+    return marks, latest_ts, dict(weights), stale
 
 
 def _canary_equity(broker, current, marks, quote: str, cap: float) -> float:

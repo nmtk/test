@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -5,6 +7,14 @@ import pytest
 from engine.core.config import Settings, load_settings
 from engine.data.store import OHLCVStore
 from engine.orchestration.champions import Allocation, Champions, save_champions
+
+HOUR_MS = 3_600_000
+
+
+def _recent_hours(n: int) -> np.ndarray:
+    """``n`` hourly timestamps ending at the most recently closed hour."""
+    last = int(time.time() * 1_000) // HOUR_MS * HOUR_MS - HOUR_MS
+    return last - (n - 1 - np.arange(n)) * HOUR_MS
 
 
 @pytest.fixture
@@ -24,7 +34,11 @@ def paper_settings(tmp_path):
     )
     n = 200
     close = 100.0 * (1.01 ** np.arange(n))  # steady uptrend -> tsmom goes long
-    ts = np.arange(n) * 3_600_000 + 1_600_000_000_000
+    # Anchored so the newest bar is the hour just gone. An executor refuses to size a
+    # position from a bar more than a few intervals old (engine.orchestration.freshness),
+    # so a series parked in 2020 is not "synthetic data" to it — it is a dead feed, and
+    # the correct response is the one the guard gives: hold, place nothing, say so.
+    ts = _recent_hours(n)
     df = pd.DataFrame(
         {
             "ts": ts,

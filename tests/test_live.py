@@ -10,6 +10,7 @@ from engine.data.store import OHLCVStore
 from engine.execution.broker import Broker
 from engine.orchestration.champions import Allocation, Champions, save_champions
 from engine.orchestration.live import run_live_step
+from tests.conftest import _recent_hours
 
 
 class FakeBroker(Broker):
@@ -91,7 +92,9 @@ def _settings(tmp_path, *, live: bool) -> Settings:
 def _seed(settings):
     n = 200
     close = 100.0 * (1.01 ** np.arange(n))  # uptrend -> tsmom long
-    ts = np.arange(n) * 3_600_000 + 1_600_000_000_000
+    # Ending at the hour just gone: the live executor declines to size a position from a
+    # bar more than a few intervals old (engine.orchestration.freshness).
+    ts = _recent_hours(n)
     df = pd.DataFrame(
         {"ts": ts, "open": close, "high": close, "low": close, "close": close, "volume": 1.0}
     )
