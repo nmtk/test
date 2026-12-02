@@ -35,9 +35,19 @@ jobs:
       # first makes the bars current at the moment the decision is made, which is what
       # makes a 4h strategy executable here at all.
       #
-      # Dukascopy is skipped: it costs one HTTP request per instrument-hour (minutes, not
-      # seconds), and its only instrument is USD/JPY on 5m/1h — timeframes this deployment
-      # cannot execute anyway. data-sync-fx keeps that series current for research.
+      # Dukascopy is skipped because it costs one HTTP request per instrument-hour —
+      # measured at 1.6 to 7.6 minutes per incremental run — and buys nothing here. Its
+      # one instrument is USD/JPY, whose only *executable* timeframe is 1d (5m and 1h are
+      # not; see engine/orchestration/freshness.py), and the daily bar a 1d strategy needs
+      # is already committed by data-sync-fx: a bar closes at 00:00 UTC and the freshness
+      # guard tolerates three intervals, so one FX sync a day is enough for it. When it is
+      # not, the guard declines the order rather than acting on a stale price.
+      #
+      # This holds only while 1d is the shortest executable dukascopy timeframe, which
+      # tests/test_workflow_concurrency.py checks — a 4h FX strategy would tolerate 12
+      # hours, which one sync a day does not reliably give, and the skip would have to go.
+      # (An earlier version of this comment claimed dukascopy served no executable
+      # timeframe at all. One night later the engine put ensemble:USD/JPY:1d in the book.)
       - name: Sync bars for the symbols about to be traded
         run: uv run trade sync-data --skip-source dukascopy
       - name: Promote (incubation/decay FSM)

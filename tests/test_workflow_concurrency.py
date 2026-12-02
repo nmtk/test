@@ -128,3 +128,43 @@ def test_the_executors_do_not_commit_bars():
         text = (WORKFLOWS / name).read_text()
         assert "git add state/" in text
         assert "git add data/" not in text, f"{name} would race data-sync on parquet"
+
+
+def test_the_executors_skip_of_the_fx_feed_still_holds():
+    """The executors skip dukascopy in their pre-trade sync. That rests on one fact.
+
+    Dukascopy costs an HTTP request per instrument-hour (1.6-7.6 minutes per incremental
+    run, measured), so the executors do not fetch it before deciding. What makes that safe
+    is that its only *executable* timeframe is 1d: a daily bar closes at 00:00 UTC, is
+    already committed by data-sync-fx, and the freshness guard tolerates three intervals,
+    so roughly one FX sync a day is enough for it.
+
+    A shorter executable FX timeframe would break that — 4h tolerates 12 hours, which one
+    sync a day does not reliably give — and the skip would have to go. This test is the
+    tripwire, because the prose version of this argument was wrong once already: it claimed
+    dukascopy served no executable timeframe at all, and one night later the engine put
+    ensemble:USD/JPY:1d into the paper book.
+    """
+    from engine.core.clock import timeframe_seconds
+    from engine.core.config import load_settings, load_universe
+    from engine.orchestration.freshness import is_executable
+
+    universe = load_universe(load_settings().universe_path)
+    skipped_source = "dukascopy"
+    executable = {
+        tf
+        for entry in universe.entries
+        if entry.live_source.source == skipped_source
+        for tf in entry.timeframes
+        if is_executable(tf)
+    }
+    assert executable, (
+        f"{skipped_source} now serves no executable timeframe; the executors' skip is "
+        "harmless, but the comment explaining it is no longer accurate"
+    )
+    shortest = min(executable, key=timeframe_seconds)
+    assert timeframe_seconds(shortest) >= timeframe_seconds("1d"), (
+        f"{skipped_source} now has an executable {shortest} timeframe. One sync a day "
+        "cannot keep it inside the freshness guard, so the executors must stop skipping "
+        "this source — see the comment in .github/workflows/executor-paper.yml"
+    )
