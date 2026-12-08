@@ -1,6 +1,6 @@
 # trade — paper report
 
-_generated 2026-12-08T07:33:48.821512+00:00 | cumulative trials: 1,115,942_
+_generated 2026-12-08T20:16:12.403695+00:00 | cumulative trials: 1,115,942_
 
 ## Champions (0)
 _none — waiting for a strategy to clear research → incubation → promotion_
@@ -13,8 +13,8 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 ## Equity
 | currency | start | current | return | max_dd | points |
 |---|---|---|---|---|---|
-| JPY | 1,000,000 | 997,151 | -0.28% | -0.30% | 1003 |
-| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1003 |
+| JPY | 1,000,000 | 997,151 | -0.28% | -0.30% | 1004 |
+| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1004 |
 
 ## Recent fills
 | time | symbol | side | qty | price | fee |
