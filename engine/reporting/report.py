@@ -16,10 +16,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from engine.core.config import Settings
+from engine.core.config import Settings, load_settings
+from engine.data.store import OHLCVStore
 from engine.orchestration import state as state_io
 from engine.orchestration.champions import load_champions
-from engine.orchestration.freshness import is_executable
+from engine.orchestration.freshness import is_executable, is_stalled
 from engine.orchestration.shadow import ShadowLedger
 
 # Plain-language descriptions of each strategy archetype (Japanese).
@@ -160,6 +161,17 @@ def _pipeline_section(state_dir: Path) -> list[str]:
     def _metrics(row) -> dict:
         return json.loads(row["metrics"]) if isinstance(row["metrics"], str) else row["metrics"]
 
+    def _stalled(row) -> bool:
+        # Built here rather than passed in: the report is read by a human after the fact,
+        # so a store that cannot be opened must degrade to "nothing to flag" instead of
+        # taking the whole report down.
+        try:
+            store = OHLCVStore(load_settings().data_dir / "ohlcv")
+            last = store.last_ts(row["source"], row["symbol"], row["timeframe"])
+        except Exception:  # noqa: BLE001 - a missing store is not a report failure
+            return False
+        return last is None or is_stalled(int(last), row["timeframe"])
+
     def _executable(row) -> bool:
         # Recomputed from the timeframe rather than read from metrics["executable"], so a
         # row written before the rule existed is counted by today's rule, not by silence.
@@ -183,12 +195,24 @@ def _pipeline_section(state_dir: Path) -> list[str]:
     ]
     rejected = [r for r in candidates if not _metrics(r).get("passed")]
 
+    # An incubating row whose series has stopped advancing cannot reach a verdict, and
+    # looks identical to one that is progressing. That silence cost four weeks once.
+    stalled = [r for r in incubating if _stalled(r)]
+
     out: list[str] = [
         f"_incubating: {len(incubating)} | rejected: {len(rejected)} | "
         f"research-only passes: {len(research_passes)} | "
         f"non-executable passes: {len(unexecutable_passes)} | retired: {len(retired)}_",
         "",
     ]
+    if stalled:
+        names = ", ".join(f"`{r['family']}`" for r in stalled)
+        out += [
+            f"**⚠ 養生中だがデータが止まっている: {len(stalled)}本** — {names}。"
+            "前向き窓はバー数で数えるので判定は遅れるだけで壊れないが、"
+            "データが再開するまで判定は出ない。",
+            "",
+        ]
     if not incubating:
         out.append("_養生中の戦略なし（研究ゲートがまだ合格を出していない）_")
         return out

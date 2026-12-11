@@ -21,7 +21,7 @@ would also reset the very clock this module measures forward bars against.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from math import ceil
 
@@ -41,7 +41,7 @@ from engine.orchestration.champions import (
     Champions,
     save_champions,
 )
-from engine.orchestration.freshness import is_executable
+from engine.orchestration.freshness import is_executable, is_stalled
 from engine.orchestration.population import Population
 from engine.orchestration.risk import can_short
 from engine.portfolio.allocate import AllocationConfig, AllocInput, allocate
@@ -116,6 +116,31 @@ def history_drift(store: OHLCVStore, record: dict, start_ts: int | None) -> floa
     return abs(int(validated) + forward - len(bars)) / float(validated)
 
 
+def forward_stalled(store: OHLCVStore, record: dict) -> bool:
+    """Whether this row's series has stopped advancing, so its window cannot grow.
+
+    Incubation is measured over bars newer than the clock, so a feed that stops delivering
+    freezes the window wherever it stands. Nothing about the row looks wrong: it stays
+    `incubating`, which reads as "awaiting a verdict", and waits for one that cannot
+    arrive. ensemble:USD/JPY:1d did exactly that for four weeks after the 5m-to-1d
+    resampler killed the daily FX series on 2026-11-02.
+
+    The resampler is fixed, but the shape recurs for any reason a feed stops — on
+    2026-12-11 the Dukascopy endpoint stopped answering the runner altogether. So this is
+    a detector rather than another fix.
+
+    It uses :func:`is_stalled`, not the executor's :func:`is_stale`. "Too old to size a
+    position from" is two missed intervals; "the feed has stopped" is days of silence. The
+    first version of this function used the executor's threshold and immediately reported
+    both healthy 4h families as stalled, because at three syncs a day a 4h bar is normally
+    three intervals old.
+    """
+    last = store.last_ts(record["source"], record["symbol"], record["timeframe"])
+    if last is None:
+        return True
+    return is_stalled(int(last), record["timeframe"])
+
+
 def venue_long_only(record: dict, universe) -> bool:
     """Whether the executor would clamp this record's shorts to zero.
 
@@ -156,6 +181,8 @@ class PromotionSummary:
     n_untradeable: int = 0
     n_invalidated: int = 0  # released because the series changed under them
     n_unexecutable: int = 0  # released because this deployment cannot trade the timeframe
+    n_stalled: int = 0  # incubating, but their series has stopped advancing
+    stalled_families: list[str] = field(default_factory=list)
     n_paper: int = 0
     n_champions_checked: int = 0
     n_retired: int = 0
@@ -455,6 +482,20 @@ def promote_step(settings: Settings, *, cfg: PromotionConfig | None = None) -> P
                 )
                 summary.n_unexecutable += 1
                 continue
+            if forward_stalled(store, rec):
+                # The series feeding this row has stopped advancing, so its forward window
+                # cannot grow and no verdict can be reached while that lasts. The row is
+                # deliberately *left* incubating: the window is counted in bars, not in
+                # elapsed days (see required_forward_bars), so an outage delays the verdict
+                # rather than corrupting it, and demoting would discard the forward
+                # evidence already gathered for what may be a transient feed failure.
+                #
+                # What it must not do is sit there silently. The daily FX series stopped
+                # updating on 2026-11-02 and ensemble:USD/JPY:1d waited four weeks for a
+                # verdict that could not arrive, because nothing counted the rows whose
+                # clock had stopped. This is that counter.
+                summary.n_stalled += 1
+                summary.stalled_families.append(rec["family"])
             drift = history_drift(store, rec, rec.get("incubation_start_ts"))
             if drift is not None and drift > cfg.max_history_drift:
                 # The series was rewritten under this row, so its gate verdict and the

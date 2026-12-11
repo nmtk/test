@@ -457,13 +457,19 @@ def _cmd_research(args: argparse.Namespace) -> int:
 def _cmd_promote(args: argparse.Namespace) -> int:
     settings = load_settings()
     summary = promote_step(settings, cfg=PromotionConfig(max_champions=args.max_champions))
+    stalled = (
+        f" STALLED={summary.n_stalled}({','.join(summary.stalled_families)})"
+        if summary.n_stalled
+        else ""
+    )
     print(
         f"promote: incubating={summary.n_incubating} promoted={summary.n_promoted} "
         f"rejected={summary.n_rejected} untradeable={summary.n_untradeable} "
         f"invalidated={summary.n_invalidated} "
         f"unexecutable={summary.n_unexecutable} "
         f"champions_checked={summary.n_champions_checked} "
-        f"retired={summary.n_retired} champions={summary.n_champions} paper={summary.n_paper}"
+        f"retired={summary.n_retired} champions={summary.n_champions} "
+        f"paper={summary.n_paper}{stalled}"
     )
     return 0
 

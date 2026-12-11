@@ -56,6 +56,38 @@ def is_stale(
     return bar_age_intervals(last_ts_ms, timeframe, now_ms) > max_age_intervals
 
 
+#: Days without a new bar before a series is called stalled rather than merely late.
+#: This is deliberately NOT :data:`MAX_BAR_AGE_MULTIPLE`. That threshold answers "is this
+#: bar too old to size a position from", where two missed intervals already matter. This
+#: one answers "has the feed stopped", which is a question about the feed's own cadence,
+#: and the two are not the same number: at three syncs a day a 4h bar is routinely three
+#: intervals old, so the executor's rule would report a healthy 4h series as stalled every
+#: time it was asked between syncs. Using one threshold for both questions is the mistake
+#: this file already documents twice (the no-trade band, the resampler's bucket test).
+#:
+#: Five days is the floor because an FX series legitimately does not advance over a weekend
+#: — a Friday bar read on Monday is three days old — and a holiday can stretch that to
+#: four. Five clears both and still catches a real freeze in five days rather than the four
+#: weeks the daily FX series went unnoticed for.
+STALL_AFTER_DAYS = 5.0
+
+
+def is_stalled(
+    last_ts_ms: int,
+    timeframe: str,
+    now_ms: int | None = None,
+    *,
+    stall_after_days: float = STALL_AFTER_DAYS,
+) -> bool:
+    """Whether a series has stopped advancing, as opposed to being a bar or two behind."""
+    now = time.time() * 1_000.0 if now_ms is None else float(now_ms)
+    age_days = (now - float(last_ts_ms)) / 86_400_000.0
+    # A timeframe longer than the floor gets twice its own interval instead, so a weekly
+    # series is not called stalled five days after its bar opened.
+    floor = max(stall_after_days, 2.0 * timeframe_seconds(timeframe) / 86_400.0)
+    return age_days > floor
+
+
 #: Scheduled runs per day this deployment actually receives per workflow. Measured, not
 #: configured: over 2026-11-19..11-30 both ``executor-paper`` (cron: hourly, 24 asked)
 #: and ``data-sync`` (cron: every 30 minutes, 48 asked) were delivered 2-4 times a day.

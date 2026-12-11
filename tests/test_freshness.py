@@ -33,6 +33,7 @@ from engine.orchestration.freshness import (
     bar_age_intervals,
     is_executable,
     is_stale,
+    is_stalled,
     worst_case_bar_age,
 )
 from engine.orchestration.orchestrator import run_step
@@ -407,3 +408,171 @@ def test_the_live_executor_visits_every_venue_not_only_booked_ones():
     source = inspect.getsource(live.run_live_step)
     assert "by_venue.setdefault(entry.instrument.venue, [])" in source
     assert "orphan_marks(" in source
+
+
+# -- a feed that has stopped, as opposed to one that is a bar behind -------------------
+
+
+def test_stalled_and_stale_are_different_questions():
+    """One threshold for both is the mistake this repo keeps making.
+
+    "Too old to size a position from" is two missed intervals. "The feed has stopped" is
+    days of silence. The first version of the stall detector used the executor's threshold
+    and immediately reported both healthy 4h families as stalled, because at three syncs a
+    day a 4h bar is normally three intervals old.
+    """
+    four_h_normal = NOW - 13 * HOUR  # a 4h bar between syncs: late, not dead
+    assert is_stale(four_h_normal, "4h", NOW), "the executor must decline to trade on it"
+    assert not is_stalled(four_h_normal, "4h", NOW), "but the feed is plainly alive"
+
+
+def test_the_production_freeze_is_detected():
+    """USD/JPY 1d stopped on 2026-11-02 and nothing noticed for four weeks."""
+    assert is_stalled(NOW - 29 * DAY, "1d", NOW)
+
+
+def test_a_detection_within_days_not_weeks():
+    assert not is_stalled(NOW - 4 * DAY, "1d", NOW)
+    assert is_stalled(NOW - 6 * DAY, "1d", NOW)
+
+
+def test_an_fx_weekend_is_not_a_stall():
+    """A Friday daily bar read on Monday is three days old and perfectly healthy."""
+    assert not is_stalled(NOW - 3 * DAY, "1d", NOW)
+
+
+def test_a_long_timeframe_gets_its_own_interval_not_the_floor():
+    """Five days after a weekly bar opened, nothing is wrong."""
+    assert not is_stalled(NOW - 6 * DAY, "1w", NOW)
+    assert is_stalled(NOW - 20 * DAY, "1w", NOW)
+
+
+def test_the_floor_is_configurable():
+    assert is_stalled(NOW - 3 * DAY, "1d", NOW, stall_after_days=2.0)
+
+
+# -- what the FSM does with a stalled row ---------------------------------------------
+
+
+def _seed_incubating(
+    settings,
+    *,
+    family: str,
+    timeframe: str,
+    last_ts: int,
+    n: int = 400,
+    clock_at: int = 300,
+):
+    """An incubating row over a series whose newest bar is ``last_ts``."""
+    from engine.data.store import OHLCVStore as _Store
+    from engine.orchestration.population import Population, StrategyRecord
+
+    step = DAY if timeframe == "1d" else HOUR
+    close = 100.0 * (1.01 ** np.arange(n))
+    ts = last_ts - (n - 1 - np.arange(n)) * step
+    _Store(settings.data_dir / "ohlcv").upsert(
+        "bitbank",
+        "BTC/JPY",
+        timeframe,
+        pd.DataFrame(
+            {
+                "ts": ts,
+                "open": close,
+                "high": close,
+                "low": close,
+                "close": close,
+                "volume": 1.0,
+            }
+        ),
+    )
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    population = Population(settings.state_dir / "population.db")
+    bars = _Store(settings.data_dir / "ohlcv").read("bitbank", "BTC/JPY", timeframe)
+    clock = int(bars["ts"].iloc[clock_at])
+    population.upsert(
+        StrategyRecord(
+            family=family,
+            strategy="tsmom",
+            symbol="BTC/JPY",
+            source="bitbank",
+            timeframe=timeframe,
+            params={"lookback": 5},
+            status="incubating",
+            metrics={
+                "ppy": 365.0,
+                # Bars at or before the clock, as the gate would have recorded. A
+                # fabricated value reads as a rewritten history and voids the verdict
+                # before the stall is ever reached (tests/test_history_drift.py).
+                "n": clock_at + 1,
+                "sharpe_per_bar": 0.05,
+                "research_only": False,
+                "fee_bps": 0.0,
+                "slippage_bps": 0.0,
+            },
+            incubation_start_ts=clock,
+        )
+    )
+    population.close()
+
+
+def test_a_stalled_row_is_counted_and_named_but_left_incubating(tmp_path):
+    """The window is counted in bars, so an outage delays the verdict, not corrupts it.
+
+    Demoting would discard the forward evidence already gathered for what may be a
+    transient feed failure — on 2026-12-11 the Dukascopy endpoint simply stopped answering
+    the runner. So the row stays, and the engine says so out loud.
+    """
+    import dataclasses
+    import time
+
+    from engine.core.config import load_settings
+    from engine.orchestration.population import Population
+    from engine.orchestration.promotion import PromotionConfig, promote_step
+
+    base = load_settings()
+    settings = dataclasses.replace(base, state_dir=tmp_path / "state", data_dir=tmp_path / "data")
+    dead = int(time.time() * 1000) - 30 * DAY
+    # The clock is set near the end of the series, so only a handful of forward bars
+    # exist: the row is waiting, and the stall is why it will go on waiting. A row whose
+    # window is already full and passing is promoted regardless — the feed stopping is no
+    # reason to withhold a verdict the evidence already supports.
+    _seed_incubating(
+        settings,
+        family="tsmom:BTC/JPY:1d",
+        timeframe="1d",
+        last_ts=dead,
+        clock_at=395,
+    )
+
+    summary = promote_step(settings, cfg=PromotionConfig(min_incubation_bars=60))
+    assert summary.n_stalled == 1
+    assert summary.stalled_families == ["tsmom:BTC/JPY:1d"]
+
+    population = Population(settings.state_dir / "population.db")
+    try:
+        row = population.get("tsmom:BTC/JPY:1d")
+    finally:
+        population.close()
+    assert row["status"] == "incubating", "a feed outage is not a verdict"
+    assert row["incubation_start_ts"] is not None, "the clock must survive the outage"
+
+
+def test_a_live_row_is_not_counted_as_stalled(tmp_path):
+    import dataclasses
+    import time
+
+    from engine.core.config import load_settings
+    from engine.orchestration.promotion import PromotionConfig, promote_step
+
+    base = load_settings()
+    settings = dataclasses.replace(base, state_dir=tmp_path / "state", data_dir=tmp_path / "data")
+    fresh = int(time.time() * 1000) // DAY * DAY - DAY
+    _seed_incubating(
+        settings,
+        family="tsmom:BTC/JPY:1d",
+        timeframe="1d",
+        last_ts=fresh,
+        clock_at=395,
+    )
+    summary = promote_step(settings, cfg=PromotionConfig(min_incubation_bars=60))
+    assert (summary.n_stalled, summary.stalled_families) == (0, [])
