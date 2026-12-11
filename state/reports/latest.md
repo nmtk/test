@@ -1,6 +1,6 @@
 # trade — paper report
 
-_generated 2026-12-10T09:24:48.539728+00:00 | cumulative trials: 1,136,879_
+_generated 2026-12-11T03:17:43.400426+00:00 | cumulative trials: 1,136,879_
 
 ## Champions (0)
 _none — waiting for a strategy to clear research → incubation → promotion_
@@ -8,18 +8,17 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 ## Positions
 | symbol | qty | avg |
 |---|---|---|
-| USD/JPY | 125 | 160.687 |
+| USD/JPY | 155 | 160.782 |
 
 ## Equity
 | currency | start | current | return | max_dd | points |
 |---|---|---|---|---|---|
-| JPY | 1,000,000 | 996,667 | -0.33% | -0.35% | 1007 |
-| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1007 |
+| JPY | 1,000,000 | 996,659 | -0.33% | -0.35% | 1008 |
+| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1008 |
 
 ## Recent fills
 | time | symbol | side | qty | price | fee |
 |---|---|---|---|---|---|
-| 2026-12-01T10:44:47.954851+00:00 | USD/JPY | sell | 390 | 159.685 | 74.73 |
 | 2026-12-03T11:20:06.266970+00:00 | USD/JPY | buy | 1349 | 160.669 | 260.1 |
 | 2026-12-04T07:50:50.466286+00:00 | USD/JPY | sell | 800 | 160.8 | 154.4 |
 | 2026-12-04T16:55:27.333634+00:00 | USD/JPY | buy | 31 | 161.008 | 5.99 |
@@ -29,6 +28,7 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 | 2026-12-09T20:36:49.901919+00:00 | BTC/JPY | buy | 0.00245001 | 8.04979e+06 | 23.67 |
 | 2026-12-10T09:24:48.007840+00:00 | BTC/JPY | sell | 0.00245001 | 7.81362e+06 | 22.97 |
 | 2026-12-10T09:24:48.007861+00:00 | USD/JPY | sell | 82 | 161.013 | 15.84 |
+| 2026-12-11T03:17:42.881421+00:00 | USD/JPY | buy | 30 | 161.174 | 5.802 |
 
 ## Pipeline
 _incubating: 6 | rejected: 151 | research-only passes: 0 | non-executable passes: 0 | retired: 0_
