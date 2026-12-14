@@ -60,12 +60,25 @@ jobs:
         run: uv run trade paper-step
       - name: Report
         run: uv run trade report
-      # Note: the synced bars are deliberately NOT committed. data-sync is the only writer
-      # of data/ and is serialised by its own concurrency group; committing parquet from
-      # this job too would put two writers on the same binary files from two different
-      # groups, and a binary conflict cannot be rebased — the commit step would abort the
-      # run rather than guess. The sync is incremental, so re-fetching the last few bars
-      # each run costs seconds.
+      # The synced bars are deliberately NOT committed. data-sync is the only writer of
+      # data/ and is serialised by its own concurrency group; committing parquet from this
+      # job too would put two writers on the same binary files from two different groups,
+      # and a binary conflict cannot be rebased. The sync is incremental, so re-fetching
+      # the last few bars each run costs seconds.
+      #
+      # They are *discarded* rather than merely left alone, which is not tidiness. Leaving
+      # them made the working tree dirty, and `git pull --rebase` refuses to run on a dirty
+      # tree ("cannot pull with rebase: You have unstaged changes"). The commit step below
+      # reads any pull failure as an unresolvable conflict and aborts, so every executor run
+      # whose push lost a race to a concurrent write threw its whole step away. That is what
+      # happened on 2026-12-14, thirteen days after the sync step was added — it needed a
+      # concurrent push to show up. The bars have already been used by the steps above, so
+      # dropping them here costs nothing and leaves the rebase a clean fast-forward.
+      - name: Discard this run's synced bars so the push can rebase
+        run: |
+          git checkout -- data/ 2>/dev/null || true
+          git clean -fdq data/ 2>/dev/null || true
+          git status --porcelain data/ | head
       - name: Commit state
         run: |
           git config user.name "trade-bot"
@@ -78,7 +91,7 @@ jobs:
             for attempt in 1 2 3 4 5; do
               git push && break
               echo "push rejected by a concurrent write; rebasing (attempt $attempt)"
-              if ! git pull --rebase origin "${GITHUB_REF_NAME}"; then
+              if ! git pull --rebase --autostash origin "${GITHUB_REF_NAME}"; then
                 git rebase --abort || true
                 echo "::error::rebase conflict — refusing to guess, leaving the branch untouched"
                 exit 1

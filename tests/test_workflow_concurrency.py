@@ -168,3 +168,45 @@ def test_the_executors_skip_of_the_fx_feed_still_holds():
         "cannot keep it inside the freshness guard, so the executors must stop skipping "
         "this source — see the comment in .github/workflows/executor-paper.yml"
     )
+
+
+def test_a_job_that_writes_data_clears_it_before_pushing():
+    """A dirty working tree silently disarms the push-retry loop.
+
+    `git pull --rebase` refuses to run on a dirty tree ("cannot pull with rebase: You have
+    unstaged changes"), and every commit step here reads a pull failure as an unresolvable
+    conflict and aborts the run. So the executors, which sync bars they deliberately do not
+    commit, threw away their entire step whenever a concurrent write beat them to the push.
+    It took thirteen days and a lost race to surface.
+    """
+    import yaml
+
+    for name in ("executor-paper.yml", "executor-live.yml"):
+        workflow = yaml.safe_load((WORKFLOWS / name).read_text())
+        steps = [s for job in workflow["jobs"].values() for s in job["steps"]]
+        runs = [s.get("run", "") for s in steps]
+        syncs = next(i for i, r in enumerate(runs) if "sync-data" in r)
+        commits = next(i for i, r in enumerate(runs) if "git commit" in r)
+        cleans = next(
+            (i for i, r in enumerate(runs) if "git checkout -- data/" in r),
+            None,
+        )
+        assert cleans is not None, f"{name} syncs bars it never commits and never clears"
+        assert syncs < cleans < commits, (
+            f"{name} must clear the synced bars after using them and before pushing"
+        )
+
+
+def test_every_push_retry_survives_a_dirty_tree():
+    """Belt and braces: the next step that writes a file must not disarm the retry again.
+
+    Clearing data/ fixes today's instance. --autostash fixes the class, so a future step
+    that leaves anything behind cannot turn a lost push race into a discarded run.
+    """
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        text = path.read_text()
+        if "git pull --rebase" not in text:
+            continue
+        assert "git pull --rebase --autostash" in text, (
+            f"{path.name} rebases without --autostash, so a dirty tree aborts the run"
+        )
