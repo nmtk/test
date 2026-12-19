@@ -96,6 +96,38 @@ def test_stooq_stays_best_effort(monkeypatch):
     assert {"fred", "dukascopy"} <= KEYLESS_SOURCES
 
 
+def _recording_sync(monkeypatch, rows):
+    """Stub sync_universe/sync_context the way the real ones behave, and record the asks.
+
+    The previous version of these tests stubbed sync_universe with a lambda that ignored
+    `wanted` and returned every row, then asserted on the printed output. That could not
+    tell "the source was never contacted" from "the source was contacted and its line was
+    dropped from the report" — which is exactly the difference the --only-source and
+    --skip-source flags are for, and exactly the bug that hid behind them until
+    2026-12-19. So the stub now filters like the real function, and the tests assert on
+    the sources it was asked for.
+    """
+    import engine.cli as cli_mod
+
+    contacted: list[str] = []
+
+    def fake_universe(*_a, wanted=None, **_k):
+        out = []
+        for row in rows:
+            if wanted is not None and not wanted(row.source):
+                continue
+            contacted.append(row.source)
+            out.append(row)
+        return out
+
+    def fake_context(*_a, wanted=None, **_k):
+        return []
+
+    monkeypatch.setattr(cli_mod, "sync_universe", fake_universe)
+    monkeypatch.setattr(cli_mod, "sync_context", fake_context)
+    return contacted
+
+
 def test_sync_data_can_skip_an_expensive_source(monkeypatch, capsys):
     """Sources are not equally cheap, so the cron that runs often must be able to drop one.
 
@@ -106,19 +138,18 @@ def test_sync_data_can_skip_an_expensive_source(monkeypatch, capsys):
     import engine.cli as cli_mod
     from engine.data.sync import SyncResult
 
-    monkeypatch.setattr(
-        cli_mod,
-        "sync_universe",
-        lambda *a, **k: [
+    contacted = _recording_sync(
+        monkeypatch,
+        [
             SyncResult("bitbank", "BTC/JPY", "1h", 100, ok=True),
             SyncResult("dukascopy", "USD/JPY", "5m", 500, ok=True),
         ],
     )
-    monkeypatch.setattr(cli_mod, "sync_context", lambda *a, **k: [])
     intrabar_calls = []
     monkeypatch.setattr(cli_mod, "sync_intrabar", lambda *a, **k: intrabar_calls.append(1) or [])
 
     assert cli_mod.main(["sync-data", "--skip-source", "dukascopy"]) == 0
+    assert contacted == ["bitbank"], "the skipped source must not be fetched at all"
     out = capsys.readouterr().out
     assert "bitbank" in out
     assert "dukascopy" not in out
@@ -130,18 +161,11 @@ def test_sync_data_can_run_only_the_expensive_source(monkeypatch, capsys):
     import engine.cli as cli_mod
     from engine.data.sync import SyncResult
 
-    monkeypatch.setattr(
-        cli_mod,
-        "sync_universe",
-        lambda *a, **k: [
+    contacted = _recording_sync(
+        monkeypatch,
+        [
             SyncResult("bitbank", "BTC/JPY", "1h", 100, ok=True),
             SyncResult("dukascopy", "USD/JPY", "5m", 500, ok=True),
-        ],
-    )
-    monkeypatch.setattr(
-        cli_mod,
-        "sync_context",
-        lambda *a, **k: [
             SyncResult("fred", "DEXJPUS", "1d", 10, ok=True),
         ],
     )
@@ -149,6 +173,7 @@ def test_sync_data_can_run_only_the_expensive_source(monkeypatch, capsys):
     monkeypatch.setattr(cli_mod, "sync_intrabar", lambda *a, **k: intrabar_calls.append(1) or [])
 
     assert cli_mod.main(["sync-data", "--only-source", "dukascopy"]) == 0
+    assert contacted == ["dukascopy"], "only the named source may be fetched"
     out = capsys.readouterr().out
     assert "dukascopy" in out
     assert "bitbank" not in out and "fred" not in out
@@ -173,3 +198,48 @@ def test_every_source_still_syncs_by_default(monkeypatch, capsys):
     assert cli_mod.main(["sync-data"]) == 0
     out = capsys.readouterr().out
     assert "bitbank" in out and "dukascopy" in out
+
+
+def test_the_sync_functions_themselves_take_the_filter():
+    """Checked against the real signatures, because a stub can only prove so much.
+
+    The flags were cosmetic for months: the CLI fetched everything and dropped the
+    unwanted rows from its result list. Filtering has to happen where the request is
+    made, so the functions that make the requests must accept the predicate.
+    """
+    import inspect
+
+    from engine.data.sync import sync_context, sync_universe
+
+    for fn in (sync_universe, sync_context):
+        params = inspect.signature(fn).parameters
+        assert "wanted" in params, f"{fn.__name__} cannot filter what it fetches"
+
+
+def test_an_unwanted_source_is_never_contacted(tmp_path, monkeypatch):
+    """End to end through the real sync_universe: the client is never even constructed."""
+    import dataclasses
+
+    import engine.data.sync as sync_mod
+    from engine.core.config import load_settings, load_universe
+    from engine.data.store import OHLCVStore
+
+    made: list[str] = []
+
+    def fake_make_source(source, settings):
+        made.append(source)
+        raise AssertionError(f"{source} must not be contacted")
+
+    monkeypatch.setattr(sync_mod, "make_source", fake_make_source)
+    base = load_settings()
+    settings = dataclasses.replace(base, data_dir=tmp_path / "data")
+    universe = load_universe(settings.universe_path)
+
+    results = sync_mod.sync_universe(
+        settings,
+        universe,
+        OHLCVStore(settings.data_dir / "ohlcv"),
+        wanted=lambda source: False,
+    )
+    assert results == []
+    assert made == [], "no source client may be built for a source nobody asked for"

@@ -116,9 +116,13 @@ def test_the_executors_sync_bars_before_deciding():
         )
         assert sync is not None, f"{name} does not sync bars before trading"
         assert decide is not None and sync < decide, f"{name} syncs after it trades"
-        assert "--skip-source dukascopy" in runs[sync], (
-            f"{name} must skip the per-instrument-hour feed: it costs minutes and serves "
-            "only timeframes this deployment cannot execute"
+        assert "--only-source" in runs[sync], (
+            f"{name} must name the sources it wants rather than skip the ones it does not: "
+            "a narrow list keeps an unrelated feed's outage out of the trading path, and a "
+            "keyless failure anywhere in the sync fails the whole step"
+        )
+        assert "dukascopy" not in runs[sync], (
+            f"{name} must leave the per-instrument-hour feed to data-sync-fx"
         )
 
 
@@ -209,4 +213,23 @@ def test_every_push_retry_survives_a_dirty_tree():
             continue
         assert "git pull --rebase --autostash" in text, (
             f"{path.name} rebases without --autostash, so a dirty tree aborts the run"
+        )
+
+
+def test_the_data_syncs_commit_what_they_fetched_even_when_a_source_is_down():
+    """One dead feed must not freeze the whole store.
+
+    A keyless series that 403s is a real failure and still fails the job, but the sync
+    exits 1 before reaching the commit step, so everything it fetched was discarded. When
+    FRED began refusing every request on 2026-12-19, six consecutive data-sync runs
+    fetched bitbank fine and committed none of it.
+    """
+    import yaml
+
+    for name in ("data-sync.yml", "data-sync-fx.yml"):
+        workflow = yaml.safe_load((WORKFLOWS / name).read_text())
+        steps = [s for job in workflow["jobs"].values() for s in job["steps"]]
+        commit = next(s for s in steps if (s.get("name") or "").startswith("Commit"))
+        assert commit.get("if") == "always()", (
+            f"{name} drops its fetched bars whenever any series fails"
         )

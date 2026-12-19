@@ -165,12 +165,14 @@ def _cmd_sync_data(args: argparse.Namespace) -> int:
             return False
         return source not in skip
 
-    results = [
-        r
-        for r in sync_universe(settings, universe, store, include_research=args.research)
-        if wanted(r.source)
-    ]
-    results.extend(r for r in sync_context(settings, store) if wanted(r.source))
+    # `wanted` is handed down so an unwanted source is never contacted. Filtering the
+    # results afterwards — which is what this did until 2026-12-19 — only changed what was
+    # printed: every run fetched every source, so the expensive feed was paid at the cheap
+    # feed's cadence and the executors' --skip-source skipped nothing.
+    results = list(
+        sync_universe(settings, universe, store, include_research=args.research, wanted=wanted)
+    )
+    results.extend(sync_context(settings, store, wanted=wanted))
     if wanted("dukascopy"):
         results.extend(sync_intrabar(settings, universe, ohlcv=store))
 

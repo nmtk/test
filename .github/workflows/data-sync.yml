@@ -41,7 +41,13 @@ jobs:
           else
             uv run trade sync-data --skip-source dukascopy
           fi
+      # Runs even when the sync step failed. A keyless series that 403s is a real failure
+      # and still fails the job, but it must not throw away the bars that *did* sync: when
+      # FRED started refusing every request on 2026-12-19, six consecutive runs fetched
+      # bitbank fine and committed none of it, because the step exited 1 before reaching
+      # this one. The upsert is per series and idempotent, so what landed is complete.
       - name: Commit data
+        if: always()
         run: |
           git config user.name "trade-bot"
           git config user.email "trade-bot@users.noreply.github.com"

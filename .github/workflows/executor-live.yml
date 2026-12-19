@@ -30,11 +30,12 @@ jobs:
           python-version: "3.11"
           enable-cache: true
       - run: uv sync
-      # Fresh bars before a real-money decision, for the reason given in executor-paper.yml:
-      # scheduled delivery is sparse enough that the last data-sync can be 12 hours old, and
-      # the freshness guard would (correctly) decline every order.
+      # Fresh bars before a real-money decision, and only from the venue this run decides
+      # on — both for the reasons given at the same step in executor-paper.yml: scheduled
+      # delivery is sparse enough that the last data-sync can be 12 hours old, and a
+      # narrow source list keeps an unrelated feed's outage out of the trading path.
       - name: Sync bars for the symbols about to be traded
-        run: uv run trade sync-data --skip-source dukascopy
+        run: uv run trade sync-data --only-source bitbank
       - name: Promote (incubation/decay FSM)
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}

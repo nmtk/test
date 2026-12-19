@@ -12,6 +12,7 @@ ones by resampling — one consistent source of truth.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -150,8 +151,17 @@ def sync_universe(
     universe: Universe,
     store: OHLCVStore,
     include_research: bool = False,
+    wanted: Callable[[str], bool] | None = None,
 ) -> list[SyncResult]:
-    """Sync every entry's live source (and optionally its research source)."""
+    """Sync every entry's live source (and optionally its research source).
+
+    ``wanted`` decides which sources are *contacted*. It is a parameter rather than a
+    filter the caller applies afterwards because the whole point of selecting sources is
+    cost: the CLI used to run this function unfiltered and then drop the unwanted rows
+    from its result list, which changed what was printed and nothing else. Dukascopy was
+    fetched at the half-hourly cadence it was split out to avoid, and the executors'
+    ``--skip-source dukascopy`` skipped nothing.
+    """
     results: list[SyncResult] = []
     source_cache: dict[str, object] = {}
 
@@ -165,11 +175,15 @@ def sync_universe(
         if include_research and entry.research_source is not None:
             specs.append(entry.research_source)
         for spec in specs:
+            if wanted is not None and not wanted(spec.source):
+                continue
             results.extend(_sync_spec(store, client_for(spec.source), spec, entry.timeframes))
     return results
 
 
-def sync_context(settings: Settings, store: OHLCVStore) -> list[SyncResult]:
+def sync_context(
+    settings: Settings, store: OHLCVStore, wanted: Callable[[str], bool] | None = None
+) -> list[SyncResult]:
     """Sync every configured cross-asset context series (macro flow inputs).
 
     Reads ``strategies_config/context.yaml``; an absent file is simply "no context".
@@ -182,6 +196,8 @@ def sync_context(settings: Settings, store: OHLCVStore) -> list[SyncResult]:
     results: list[SyncResult] = []
     source_cache: dict[str, object] = {}
     for spec in series:
+        if wanted is not None and not wanted(spec.source):
+            continue
         if spec.source not in source_cache:
             source_cache[spec.source] = make_source(spec.source, settings)
         data_spec = DataSourceSpec(source=spec.source, symbol=spec.symbol)
