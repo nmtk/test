@@ -464,6 +464,8 @@ def _cmd_promote(args: argparse.Namespace) -> int:
         if summary.n_stalled
         else ""
     )
+    if summary.stalled_context:
+        stalled += f" STALE-CONTEXT=({','.join(summary.stalled_context)})"
     print(
         f"promote: incubating={summary.n_incubating} promoted={summary.n_promoted} "
         f"rejected={summary.n_rejected} untradeable={summary.n_untradeable} "

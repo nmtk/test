@@ -183,6 +183,10 @@ class PromotionSummary:
     n_unexecutable: int = 0  # released because this deployment cannot trade the timeframe
     n_stalled: int = 0  # incubating, but their series has stopped advancing
     stalled_families: list[str] = field(default_factory=list)
+    #: Context series that stopped advancing. Every incubating family reads the ctx_*
+    #: columns these feed, so a frozen one means forward evidence is accumulating from
+    #: inputs the gate never validated against.
+    stalled_context: list[str] = field(default_factory=list)
     n_paper: int = 0
     n_champions_checked: int = 0
     n_retired: int = 0
@@ -448,6 +452,7 @@ def promote_step(settings: Settings, *, cfg: PromotionConfig | None = None) -> P
     # context series from disk.
     augmenter = ContextAugmenter.from_settings(settings, universe)
     summary = PromotionSummary()
+    summary.stalled_context = augmenter.stalled_series()
     try:
         tradeable = {e.instrument.symbol for e in universe.entries}
         for rec in population.list("incubating"):

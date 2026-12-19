@@ -243,6 +243,45 @@ class ContextAugmenter:
             store=OHLCVStore(settings.data_dir / "ohlcv"), series=series, market_by_source=market
         )
 
+    def stalled_series(self, now_ms: int | None = None) -> list[str]:
+        """Context series that have stopped advancing, as ``source:symbol:tf`` strings.
+
+        The executors and the forward test compute signals from the ``ctx_*`` and ``mac_*``
+        columns stamped here, so a frozen input is a strategy quietly reading a market that
+        has moved on. Nothing watched for it: ``forward_stalled`` checks a row's *own*
+        price series, which keeps advancing while its context does not.
+
+        Measured on 2026-12-19, when FRED began returning 403 for every keyless series:
+        all seven incubating families read these columns, so every forward bar accumulated
+        during the outage was computed from inputs the gate never validated them on.
+
+        Two kinds of series are deliberately left out, because for them "no new data" is
+        the designed state rather than a regression:
+
+        * Monthly statistics, published with a lag of weeks by construction (see
+          engine/features/macro_trade.py).
+        * A series that has never held a single bar. strategies_config/context.yaml says
+          gold stays on stooq because FRED does not carry it, that stooq answers 404 to
+          every runner request, and that the feature layer degrades it to neutral 0.0 when
+          the fetch fails. That is documented, permanent and not news; folding it into this
+          alarm would put a standing entry in a list whose whole value is being empty.
+
+        So this reports a series that *was* flowing and stopped — the regression — and
+        nothing else.
+        """
+        from engine.orchestration.freshness import is_stalled
+
+        stalled: list[str] = []
+        for spec in self.series:
+            if spec.key not in CONTEXT_KEYS or spec.timeframe == "1mo":
+                continue
+            last = self.store.last_ts(spec.source, spec.symbol, spec.timeframe)
+            if last is None:
+                continue  # never arrived; see above
+            if is_stalled(int(last), spec.timeframe, now_ms):
+                stalled.append(f"{spec.source}:{spec.symbol}:{spec.timeframe}")
+        return stalled
+
     def _context_frames(self) -> dict[str, pd.DataFrame]:
         if self._frames is None:
             self._frames = {}

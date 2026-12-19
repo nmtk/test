@@ -576,3 +576,115 @@ def test_a_live_row_is_not_counted_as_stalled(tmp_path):
     )
     summary = promote_step(settings, cfg=PromotionConfig(min_incubation_bars=60))
     assert (summary.n_stalled, summary.stalled_families) == (0, [])
+
+
+# -- context inputs that stop, which no stall check used to watch ----------------------
+
+
+def _context_augmenter(tmp_path, specs):
+    """An augmenter over a hand-written context config, backed by ``tmp_path``."""
+    import dataclasses
+
+    import yaml
+
+    from engine.core.config import load_settings, load_universe
+
+    base = load_settings()
+    # context_path is derived from config_dir, so the whole directory is replaced and the
+    # real universe copied in beside the hand-written context.
+    config = tmp_path / "config"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "context.yaml").write_text(yaml.safe_dump({"series": specs}))
+    (config / "universe.yaml").write_text(base.universe_path.read_text())
+    settings = dataclasses.replace(base, data_dir=tmp_path / "data", config_dir=config)
+    from engine.features.context import ContextAugmenter
+
+    return settings, ContextAugmenter.from_settings(settings, load_universe(settings.universe_path))
+
+
+def _write_context(settings, source, symbol, timeframe, last_ts, n=120):
+    from engine.data.store import OHLCVStore as _Store
+
+    step = DAY if timeframe == "1d" else DAY
+    close = 100.0 + np.arange(n) * 0.1
+    _Store(settings.data_dir / "ohlcv").upsert(
+        source,
+        symbol,
+        timeframe,
+        pd.DataFrame(
+            {
+                "ts": last_ts - (n - 1 - np.arange(n)) * step,
+                "open": close,
+                "high": close,
+                "low": close,
+                "close": close,
+                "volume": 1.0,
+            }
+        ),
+    )
+
+
+def test_a_frozen_context_series_is_reported(tmp_path):
+    """The executors compute signals from ctx_* columns; a frozen input is invisible.
+
+    forward_stalled watches a row's *own* price series, which keeps advancing while its
+    context does not. On 2026-12-19 FRED began returning 403 for every keyless series and
+    DEXJPUS stopped at 12-11, while all seven incubating families read these columns.
+    """
+    import time
+
+    settings, aug = _context_augmenter(
+        tmp_path, [{"key": "spx", "source": "fred", "symbol": "SP500", "timeframe": "1d"}]
+    )
+    now = int(time.time() * 1000) // DAY * DAY
+    _write_context(settings, "fred", "SP500", "1d", now - 30 * DAY)
+    assert aug.stalled_series() == ["fred:SP500:1d"]
+
+
+def test_a_live_context_series_is_not_reported(tmp_path):
+    import time
+
+    settings, aug = _context_augmenter(
+        tmp_path, [{"key": "spx", "source": "fred", "symbol": "SP500", "timeframe": "1d"}]
+    )
+    now = int(time.time() * 1000) // DAY * DAY
+    _write_context(settings, "fred", "SP500", "1d", now - DAY)
+    assert aug.stalled_series() == []
+
+
+def test_a_series_that_never_arrived_is_not_an_alarm(tmp_path):
+    """context.yaml documents gold-on-stooq as permanently 404 from a runner.
+
+    Folding a designed, permanent absence into this list would put a standing entry in a
+    list whose whole value is being empty.
+    """
+    _settings, aug = _context_augmenter(
+        tmp_path, [{"key": "gold", "source": "stooq", "symbol": "xauusd", "timeframe": "1d"}]
+    )
+    assert aug.stalled_series() == []
+
+
+def test_monthly_statistics_are_not_an_alarm(tmp_path):
+    """A release lag of weeks is what a monthly print is, not a feed that died."""
+    import time
+
+    settings, aug = _context_augmenter(
+        tmp_path,
+        [{"key": "jp_exports", "source": "fred", "symbol": "EXPJP", "timeframe": "1mo"}],
+    )
+    now = int(time.time() * 1000) // DAY * DAY
+    _write_context(settings, "fred", "EXPJP", "1mo", now - 60 * DAY)
+    assert aug.stalled_series() == []
+
+
+def test_promote_step_carries_the_stale_context_list(tmp_path):
+    import dataclasses
+
+    from engine.core.config import load_settings
+    from engine.orchestration.promotion import PromotionConfig, promote_step
+
+    base = load_settings()
+    settings = dataclasses.replace(base, state_dir=tmp_path / "state")
+    (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+    summary = promote_step(settings, cfg=PromotionConfig())
+    assert isinstance(summary.stalled_context, list)

@@ -18,6 +18,7 @@ import pandas as pd
 
 from engine.core.config import Settings, load_settings
 from engine.data.store import OHLCVStore
+from engine.features.context import ContextAugmenter
 from engine.orchestration import state as state_io
 from engine.orchestration.champions import load_champions
 from engine.orchestration.freshness import is_executable, is_stalled
@@ -205,6 +206,22 @@ def _pipeline_section(state_dir: Path) -> list[str]:
         f"non-executable passes: {len(unexecutable_passes)} | retired: {len(retired)}_",
         "",
     ]
+    try:
+        from engine.core.config import load_universe
+
+        settings = load_settings()
+        stale_context = ContextAugmenter.from_settings(
+            settings, load_universe(settings.universe_path)
+        ).stalled_series()
+    except Exception:  # noqa: BLE001 - a missing config is not a report failure
+        stale_context = []
+    if stale_context:
+        out += [
+            f"**⚠ コンテキスト系列が止まっている: {', '.join(f'`{k}`' for k in stale_context)}** "
+            "— 養生中の全戦略が ctx_* 列を読むため、停止中に積まれた前向きバーは"
+            "ゲートが検証していない入力で計算されている。",
+            "",
+        ]
     if stalled:
         names = ", ".join(f"`{r['family']}`" for r in stalled)
         out += [
