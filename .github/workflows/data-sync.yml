@@ -35,6 +35,12 @@ jobs:
           # bitbank/binance OHLCV is public; Alpaca data needs keys (no-op if unset).
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_API_SECRET: ${{ secrets.ALPACA_API_SECRET }}
+          # Optional, and the one that matters right now: without it the FRED fetch falls
+          # back to the keyless fredgraph.csv endpoint, which began answering 403 to this
+          # runner on 2026-12-19 and has failed every run since. A free key from FRED moves
+          # it to the documented API. data-sync-fx needs none — now that --only-source
+          # really filters, it no longer fetches FRED at all.
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: |
           if [ "${{ inputs.research }}" = "true" ]; then
             uv run trade sync-data --research --skip-source dukascopy

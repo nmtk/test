@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -251,37 +252,96 @@ class StooqSource:
         return out.dropna(subset=["close"])
 
 
+@dataclass(frozen=True, slots=True)
 class FredSource:
-    """Observations from FRED's keyless ``fredgraph.csv`` endpoint.
+    """Observations from FRED, via the documented API when a key is configured.
 
     Used for context series (e.g. ``DGS10``) and for released statistics (the monthly
     trade-flow series). Values are levels, so open=high=low=close and volume=0.
 
-    ``timeframe`` here is a **storage label, not a request parameter**: fredgraph.csv
-    always returns a series at its own native frequency, so the caller's job is to label
-    it correctly, not to ask for a resampling FRED will not do. Daily series are stored
-    under ``1d`` and monthly ones under ``1mo``; anything else is a configuration mistake
-    worth failing on.
+    ``timeframe`` here is a **storage label, not a request parameter**: FRED always
+    returns a series at its own native frequency, so the caller's job is to label it
+    correctly, not to ask for a resampling FRED will not do. Daily series are stored under
+    ``1d`` and monthly ones under ``1mo``; anything else is a configuration mistake worth
+    failing on.
+
+    Two endpoints, and which one is used matters. ``fredgraph.csv`` needs no key and was
+    the primary path because it served datacenter IPs, which is what a GitHub runner is.
+    On 2026-12-19 it began answering 403 to every request from the runner, and ten
+    consecutive data-sync runs failed; DEXJPUS and DEXUSEU stopped advancing while all
+    seven incubating families went on computing signals from their ``ctx_*`` columns.
+
+    So with ``api_key`` set the fetch goes to ``api.stlouisfed.org``, where the caller is
+    identified rather than relying on an unauthenticated endpoint's tolerance. Without
+    one the CSV endpoint is still tried, so nothing breaks for a deployment that has no
+    key — it just stays exposed to the same refusal. A plain ``User-Agent`` is sent on
+    both paths: the previous code sent none, which is itself a common reason to be
+    refused, and it identifies the client generically with nothing about its operator.
     """
 
+    api_key: str | None = None
+
     BASE = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+    API = "https://api.stlouisfed.org/fred/series/observations"
+    USER_AGENT = "trade-engine/1.0 (+https://github.com/topics/algorithmic-trading)"
     SUPPORTED_TIMEFRAMES = ("1d", "1mo")
 
     def fetch_ohlcv(
         self, symbol: str, timeframe: str, since_ms: int | None = None, limit: int | None = None
     ) -> pd.DataFrame:
-        import requests
-
         if timeframe not in self.SUPPORTED_TIMEFRAMES:
             raise ValueError(
                 f"fred source stores {self.SUPPORTED_TIMEFRAMES} series, got {timeframe!r}"
             )
-        resp = requests.get(self.BASE, params={"id": symbol}, timeout=60)
-        resp.raise_for_status()
-        df = self._parse_csv(resp.text, symbol)
+        df = self._fetch_api(symbol) if self.api_key else self._fetch_csv(symbol)
         if since_ms is not None:
             df = df[df["ts"] >= since_ms]
         return normalize_ohlcv(df) if len(df) else empty_ohlcv()
+
+    def _headers(self) -> dict[str, str]:
+        return {"User-Agent": self.USER_AGENT}
+
+    def _fetch_csv(self, symbol: str) -> pd.DataFrame:
+        import requests
+
+        resp = requests.get(self.BASE, params={"id": symbol}, headers=self._headers(), timeout=60)
+        resp.raise_for_status()
+        return self._parse_csv(resp.text, symbol)
+
+    def _fetch_api(self, symbol: str) -> pd.DataFrame:
+        import requests
+
+        resp = requests.get(
+            self.API,
+            params={
+                "series_id": symbol,
+                "api_key": self.api_key,
+                "file_type": "json",
+            },
+            headers=self._headers(),
+            timeout=60,
+        )
+        resp.raise_for_status()
+        return self._parse_observations(resp.json())
+
+    @staticmethod
+    def _parse_observations(payload: dict) -> pd.DataFrame:
+        """The API's JSON, into the same frame the CSV path produces."""
+        rows = payload.get("observations") or []
+        if not rows:
+            return empty_ohlcv()
+        frame = pd.DataFrame(rows)
+        if "date" not in frame.columns or "value" not in frame.columns:
+            return empty_ohlcv()
+        value = pd.to_numeric(frame["value"], errors="coerce")  # missing prints are "."
+        out = pd.DataFrame()
+        out["ts"] = (
+            pd.to_datetime(frame["date"], utc=True).astype("datetime64[ms, UTC]").astype("int64")
+        )
+        for col in ("open", "high", "low", "close"):
+            out[col] = value
+        out["volume"] = 0.0
+        return out.dropna(subset=["close"])
 
     @staticmethod
     def _parse_csv(text: str, symbol: str) -> pd.DataFrame:
@@ -333,7 +393,7 @@ def make_source(source: str, settings) -> BarSource:
 
         return OandaBroker.from_settings(settings)
     if source == "fred":
-        return FredSource()
+        return FredSource(api_key=getattr(settings, "fred_api_key", None))
     if source == "bitbank":
         return CcxtSource(
             "bitbank",

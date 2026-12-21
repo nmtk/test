@@ -71,6 +71,11 @@ class Settings:
     # the pair the adapter needs, kept in the same shape as the other venues.
     oanda: BrokerCredentials = BrokerCredentials(None, None)
     oanda_practice: bool = True
+    #: Optional FRED API key. The keyless fredgraph.csv endpoint began returning 403 to
+    #: the runner on 2026-12-19; a key moves the fetch to the documented API, where the
+    #: caller is identified instead of relying on an unauthenticated endpoint's
+    #: tolerance for datacenter IPs. Absent, the CSV endpoint is still tried.
+    fred_api_key: str | None = None
 
     @property
     def universe_path(self) -> Path:
@@ -107,6 +112,7 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         # Practice unless explicitly turned off — reaching real money needs this AND
         # TRADE_LIVE_ENABLED, so one stray variable is never enough.
         oanda_practice=_env_bool("OANDA_PRACTICE", default=True),
+        fred_api_key=os.environ.get("FRED_API_KEY") or None,
     )
 
 
