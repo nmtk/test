@@ -1,6 +1,6 @@
 # trade — paper report
 
-_generated 2026-12-20T23:21:48.319988+00:00 | cumulative trials: 1,252,492_
+_generated 2026-12-21T05:17:15.263988+00:00 | cumulative trials: 1,252,492_
 
 ## Champions (0)
 _none — waiting for a strategy to clear research → incubation → promotion_
@@ -8,21 +8,18 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 ## Positions
 | symbol | qty | avg |
 |---|---|---|
-| BTC/JPY | 0.0013551 | 7.53429e+06 |
-| ETH/JPY | 0.0496725 | 250284 |
+| ETH/JPY | 0.00637303 | 250284 |
 | USD/JPY | 157 | 161.19 |
 
 ## Equity
 | currency | start | current | return | max_dd | points |
 |---|---|---|---|---|---|
-| JPY | 1,000,000 | 995,492 | -0.45% | -0.47% | 1029 |
-| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1029 |
+| JPY | 1,000,000 | 995,056 | -0.49% | -0.51% | 1030 |
+| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1030 |
 
 ## Recent fills
 | time | symbol | side | qty | price | fee |
 |---|---|---|---|---|---|
-| 2026-12-20T07:55:12.149774+00:00 | BTC/JPY | buy | 0.000403722 | 7.54377e+06 | 3.655 |
-| 2026-12-20T07:55:12.149793+00:00 | ETH/JPY | buy | 0.00444463 | 251401 | 1.341 |
 | 2026-12-20T14:21:10.705620+00:00 | BTC/JPY | buy | 7.73418e-05 | 7.53337e+06 | 0.6992 |
 | 2026-12-20T14:21:10.705637+00:00 | ETH/JPY | buy | 0.00473367 | 251378 | 1.428 |
 | 2026-12-20T19:14:49.052396+00:00 | BTC/JPY | sell | 0.00115616 | 7.58349e+06 | 10.52 |
@@ -31,6 +28,8 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 | 2026-12-20T23:21:47.797075+00:00 | BTC/JPY | buy | 0.000828458 | 7.49041e+06 | 7.447 |
 | 2026-12-20T23:21:47.797093+00:00 | ETH/JPY | buy | 0.0300043 | 248474 | 8.946 |
 | 2026-12-20T23:21:47.797129+00:00 | XRP/JPY | sell | 330.734 | 125.485 | 49.8 |
+| 2026-12-21T05:17:14.668388+00:00 | BTC/JPY | sell | 0.0013551 | 7.36711e+06 | 11.98 |
+| 2026-12-21T05:17:14.668407+00:00 | ETH/JPY | sell | 0.0432995 | 243319 | 12.64 |
 
 ## Pipeline
 _incubating: 8 | rejected: 148 | research-only passes: 0 | non-executable passes: 1 | retired: 0_
