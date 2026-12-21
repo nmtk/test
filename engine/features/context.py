@@ -255,6 +255,15 @@ class ContextAugmenter:
         all seven incubating families read these columns, so every forward bar accumulated
         during the outage was computed from inputs the gate never validated them on.
 
+        That outage is closed and its span is known: the daily series stopped after
+        2026-12-11 and caught up through 2026-12-18 on 2026-12-21. The operator chose to
+        let the affected forward evidence stand rather than restart the incubation clocks,
+        so the verdicts falling due from 2027-01-25 onward include roughly a week of bars
+        computed from a frozen context. That is recorded here because by then this will be
+        the only place it is written down, and because whether FRED answered again on its
+        own or a key was added is not knowable from inside the container — if it was the
+        keyless endpoint recovering by itself, the same refusal can return.
+
         Two kinds of series are deliberately left out, because for them "no new data" is
         the designed state rather than a regression:
 
