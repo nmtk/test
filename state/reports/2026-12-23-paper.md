@@ -1,6 +1,6 @@
 # trade — paper report
 
-_generated 2026-12-23T00:20:41.726782+00:00 | cumulative trials: 1,272,678_
+_generated 2026-12-23T07:04:32.683189+00:00 | cumulative trials: 1,272,678_
 
 ## Champions (0)
 _none — waiting for a strategy to clear research → incubation → promotion_
@@ -8,20 +8,18 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 ## Positions
 | symbol | qty | avg |
 |---|---|---|
-| BTC/JPY | 0.00121394 | 7.74681e+06 |
-| USD/JPY | 150 | 161.285 |
+| BTC/JPY | 0.00116112 | 7.74681e+06 |
+| USD/JPY | 124 | 161.285 |
 
 ## Equity
 | currency | start | current | return | max_dd | points |
 |---|---|---|---|---|---|
-| JPY | 1,000,000 | 995,022 | -0.50% | -0.52% | 1036 |
-| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1036 |
+| JPY | 1,000,000 | 994,887 | -0.51% | -0.53% | 1037 |
+| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1037 |
 
 ## Recent fills
 | time | symbol | side | qty | price | fee |
 |---|---|---|---|---|---|
-| 2026-12-20T23:21:47.797075+00:00 | BTC/JPY | buy | 0.000828458 | 7.49041e+06 | 7.447 |
-| 2026-12-20T23:21:47.797093+00:00 | ETH/JPY | buy | 0.0300043 | 248474 | 8.946 |
 | 2026-12-20T23:21:47.797129+00:00 | XRP/JPY | sell | 330.734 | 125.485 | 49.8 |
 | 2026-12-21T05:17:14.668388+00:00 | BTC/JPY | sell | 0.0013551 | 7.36711e+06 | 11.98 |
 | 2026-12-21T05:17:14.668407+00:00 | ETH/JPY | sell | 0.0432995 | 243319 | 12.64 |
@@ -30,6 +28,8 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 | 2026-12-22T03:49:24.266654+00:00 | USD/JPY | sell | 31 | 161.621 | 6.012 |
 | 2026-12-23T00:20:41.109589+00:00 | BTC/JPY | buy | 0.00121394 | 7.74681e+06 | 11.28 |
 | 2026-12-23T00:20:41.109612+00:00 | USD/JPY | buy | 24 | 161.782 | 4.659 |
+| 2026-12-23T07:04:32.212432+00:00 | BTC/JPY | sell | 5.28165e-05 | 7.64553e+06 | 0.4846 |
+| 2026-12-23T07:04:32.212457+00:00 | USD/JPY | sell | 26 | 161.532 | 5.04 |
 
 ## Pipeline
 _incubating: 8 | rejected: 148 | research-only passes: 0 | non-executable passes: 1 | retired: 0_
