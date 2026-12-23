@@ -214,6 +214,16 @@ def build_context_features(
     return out
 
 
+#: Days without a new observation before a *context* series is called stalled. Longer than
+#: the five used for a price feed because these are publisher-paced, not venue-paced: the
+#: Federal Reserve's H.10 FX release is weekly, so DEXJPUS and DEXUSEU sit three to six
+#: days behind by mid-week and ten just before the next Monday release, with the
+#: Christmas-New Year pair stretching that to twelve or thirteen. Fourteen days is the
+#: first gap that cannot be a release cycle, so it means something when it fires. Slower
+#: than five, and far faster than the twenty-eight days the first freeze went unnoticed for.
+CONTEXT_STALL_AFTER_DAYS = 14.0
+
+
 @dataclass(slots=True)
 class ContextAugmenter:
     """Loads context data once and stamps ``ctx_*`` columns onto any target's bars.
@@ -255,14 +265,28 @@ class ContextAugmenter:
         all seven incubating families read these columns, so every forward bar accumulated
         during the outage was computed from inputs the gate never validated them on.
 
-        That outage is closed and its span is known: the daily series stopped after
-        2026-12-11 and caught up through 2026-12-18 on 2026-12-21. The operator chose to
-        let the affected forward evidence stand rather than restart the incubation clocks,
-        so the verdicts falling due from 2027-01-25 onward include roughly a week of bars
-        computed from a frozen context. That is recorded here because by then this will be
-        the only place it is written down, and because whether FRED answered again on its
-        own or a key was added is not knowable from inside the container — if it was the
-        keyless endpoint recovering by itself, the same refusal can return.
+        That outage is closed: data-sync failed about thirteen consecutive runs and
+        recovered on 2026-12-21. Whether FRED answered again on its own or a key was added
+        is not knowable from inside the container, so if it was the keyless endpoint
+        recovering by itself the same refusal can return.
+
+        **The stall it was blamed for was not one.** DEXJPUS and DEXUSEU were reported here
+        as having frozen at 2026-12-11, and the forward windows of seven incubating
+        families as accumulating bars from frozen inputs. They had not frozen. Those two
+        series come from the Federal Reserve's weekly H.10 release: their content is
+        complete to the business day (bar-for-bar across 90 days, missing only three bank
+        holidays) and it simply ends on a Friday until the next Monday release delivers a
+        whole week at once — which is exactly what the 2026-12-21 update did, adding
+        12-14 through 12-18 in one step. Standing at 12-11 on 12-19 was where a weekly
+        series belongs, not evidence of anything. SP500 and DGS10, which really are daily,
+        did lag during the outage; the two series named did not.
+
+        Hence :data:`CONTEXT_STALL_AFTER_DAYS` rather than the five days used for a price
+        feed. A weekly-released daily series is three to six days behind by mid-week as a
+        matter of course, and ten days behind just before its next release; the
+        Christmas-New Year pair stretches that to twelve or thirteen. Five days made this
+        alarm fire every week on a healthy feed, and an alarm that cries wolf weekly is
+        how the original twenty-eight-day freeze went unnoticed in the first place.
 
         Two kinds of series are deliberately left out, because for them "no new data" is
         the designed state rather than a regression:
@@ -287,7 +311,12 @@ class ContextAugmenter:
             last = self.store.last_ts(spec.source, spec.symbol, spec.timeframe)
             if last is None:
                 continue  # never arrived; see above
-            if is_stalled(int(last), spec.timeframe, now_ms):
+            if is_stalled(
+                int(last),
+                spec.timeframe,
+                now_ms,
+                stall_after_days=CONTEXT_STALL_AFTER_DAYS,
+            ):
                 stalled.append(f"{spec.source}:{spec.symbol}:{spec.timeframe}")
         return stalled
 

@@ -688,3 +688,51 @@ def test_promote_step_carries_the_stale_context_list(tmp_path):
     (tmp_path / "state").mkdir(parents=True, exist_ok=True)
     summary = promote_step(settings, cfg=PromotionConfig())
     assert isinstance(summary.stalled_context, list)
+
+
+def test_a_weekly_released_series_is_not_called_stalled(tmp_path):
+    """The false positive that made this alarm fire every week.
+
+    DEXJPUS and DEXUSEU come from the Federal Reserve's weekly H.10 release: their content
+    is complete to the business day and simply ends on a Friday until the next Monday
+    release delivers a whole week at once. Standing ten days behind just before that
+    release is where the series belongs. The five-day floor used for a price feed read
+    that as a dead feed, and an alarm that cries wolf weekly is how the first
+    twenty-eight-day freeze went unnoticed.
+    """
+    import time
+
+    from engine.features.context import CONTEXT_STALL_AFTER_DAYS
+
+    settings, aug = _context_augmenter(
+        tmp_path, [{"key": "usdjpy", "source": "fred", "symbol": "DEXJPUS", "timeframe": "1d"}]
+    )
+    now = int(time.time() * 1000) // DAY * DAY
+    # Friday's print, read on the Monday the next release is due: ten days.
+    _write_context(settings, "fred", "DEXJPUS", "1d", now - 10 * DAY)
+    assert aug.stalled_series() == [], "a weekly release cycle is not an outage"
+    # And the holiday-stretched worst case.
+    _write_context(settings, "fred", "DEXJPUS", "1d", now - 13 * DAY)
+    assert aug.stalled_series() == []
+    assert CONTEXT_STALL_AFTER_DAYS == 14.0
+
+
+def test_two_missed_release_cycles_still_fire(tmp_path):
+    """Slower than five days, and far faster than the twenty-eight that went unnoticed."""
+    import time
+
+    settings, aug = _context_augmenter(
+        tmp_path, [{"key": "usdjpy", "source": "fred", "symbol": "DEXJPUS", "timeframe": "1d"}]
+    )
+    now = int(time.time() * 1000) // DAY * DAY
+    _write_context(settings, "fred", "DEXJPUS", "1d", now - 20 * DAY)
+    assert aug.stalled_series() == ["fred:DEXJPUS:1d"]
+
+
+def test_a_price_feed_keeps_the_tighter_floor():
+    """Two thresholds, because a venue feed and a publisher's release are not alike."""
+    from engine.features.context import CONTEXT_STALL_AFTER_DAYS
+    from engine.orchestration.freshness import STALL_AFTER_DAYS
+
+    assert STALL_AFTER_DAYS < CONTEXT_STALL_AFTER_DAYS
+    assert is_stalled(NOW - 6 * DAY, "1d", NOW), "a venue feed six days quiet is dead"
