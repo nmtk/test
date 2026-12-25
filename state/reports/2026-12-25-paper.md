@@ -1,6 +1,6 @@
 # trade — paper report
 
-_generated 2026-12-25T17:37:51.823436+00:00 | cumulative trials: 1,292,772_
+_generated 2026-12-25T22:56:19.552887+00:00 | cumulative trials: 1,292,772_
 
 ## Champions (0)
 _none — waiting for a strategy to clear research → incubation → promotion_
@@ -8,20 +8,18 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 ## Positions
 | symbol | qty | avg |
 |---|---|---|
-| USD/JPY | 104 | 161.391 |
-| XRP/JPY | 96.6123 | 128.351 |
+| USD/JPY | 95 | 161.391 |
+| XRP/JPY | 99.5373 | 128.46 |
 
 ## Equity
 | currency | start | current | return | max_dd | points |
 |---|---|---|---|---|---|
-| JPY | 1,000,000 | 995,349 | -0.47% | -0.53% | 1046 |
-| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1046 |
+| JPY | 1,000,000 | 995,421 | -0.46% | -0.53% | 1047 |
+| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1047 |
 
 ## Recent fills
 | time | symbol | side | qty | price | fee |
 |---|---|---|---|---|---|
-| 2026-12-24T08:41:29.433525+00:00 | USD/JPY | sell | 9 | 161.715 | 1.747 |
-| 2026-12-24T08:41:29.433532+00:00 | XRP/JPY | buy | 170.882 | 128.007 | 26.25 |
 | 2026-12-24T16:21:07.217926+00:00 | USD/JPY | buy | 25 | 161.877 | 4.856 |
 | 2026-12-24T16:21:07.217946+00:00 | XRP/JPY | sell | 14.4221 | 132.7 | 2.297 |
 | 2026-12-24T21:56:23.367122+00:00 | USD/JPY | sell | 25 | 161.715 | 4.851 |
@@ -30,6 +28,8 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 | 2026-12-25T10:14:46.435931+00:00 | XRP/JPY | buy | 8.97894 | 132.663 | 1.429 |
 | 2026-12-25T17:37:51.302807+00:00 | USD/JPY | sell | 11 | 161.87 | 2.137 |
 | 2026-12-25T17:37:51.302828+00:00 | XRP/JPY | sell | 24.9182 | 131.161 | 3.922 |
+| 2026-12-25T22:56:19.063365+00:00 | USD/JPY | sell | 9 | 161.87 | 1.748 |
+| 2026-12-25T22:56:19.063387+00:00 | XRP/JPY | buy | 2.92501 | 132.07 | 0.4636 |
 
 ## Pipeline
 _incubating: 8 | rejected: 149 | research-only passes: 0 | non-executable passes: 0 | retired: 0_
