@@ -1,6 +1,6 @@
 # trade — paper report
 
-_generated 2026-12-28T16:17:54.471319+00:00 | cumulative trials: 1,323,032_
+_generated 2026-12-29T00:58:07.948914+00:00 | cumulative trials: 1,323,032_
 
 ## Champions (0)
 _none — waiting for a strategy to clear research → incubation → promotion_
@@ -13,8 +13,8 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 ## Equity
 | currency | start | current | return | max_dd | points |
 |---|---|---|---|---|---|
-| JPY | 1,000,000 | 995,238 | -0.48% | -0.53% | 1058 |
-| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1058 |
+| JPY | 1,000,000 | 995,238 | -0.48% | -0.53% | 1059 |
+| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1059 |
 
 ## Recent fills
 | time | symbol | side | qty | price | fee |
@@ -32,6 +32,8 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 
 ## Pipeline
 _incubating: 8 | rejected: 149 | research-only passes: 0 | non-executable passes: 0 | retired: 0_
+
+**⚠ 養生中だがデータが止まっている: 1本** — `ensemble:USD/JPY:1d`。前向き窓はバー数で数えるので判定は遅れるだけで壊れないが、データが再開するまで判定は出ない。
 
 | family | since | bt_sharpe | dsr | pbo |
 |---|---|---|---|---|
