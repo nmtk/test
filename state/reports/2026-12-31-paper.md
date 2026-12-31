@@ -1,6 +1,6 @@
 # trade — paper report
 
-_generated 2026-12-31T01:37:27.440397+00:00 | cumulative trials: 1,353,192_
+_generated 2026-12-31T09:15:22.929735+00:00 | cumulative trials: 1,353,192_
 
 ## Champions (0)
 _none — waiting for a strategy to clear research → incubation → promotion_
@@ -8,22 +8,19 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 ## Positions
 | symbol | qty | avg |
 |---|---|---|
-| BTC/JPY | 0.000799716 | 7.9165e+06 |
-| ETH/JPY | 0.0930782 | 258970 |
-| USD/JPY | 77 | 161.865 |
+| BTC/JPY | 0.000729295 | 7.9165e+06 |
+| ETH/JPY | 0.108708 | 260090 |
+| USD/JPY | 106 | 162.125 |
 
 ## Equity
 | currency | start | current | return | max_dd | points |
 |---|---|---|---|---|---|
-| JPY | 1,000,000 | 995,399 | -0.46% | -0.53% | 1066 |
-| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1066 |
+| JPY | 1,000,000 | 996,270 | -0.37% | -0.53% | 1067 |
+| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1067 |
 
 ## Recent fills
 | time | symbol | side | qty | price | fee |
 |---|---|---|---|---|---|
-| 2026-12-29T08:07:40.357388+00:00 | USD/JPY | sell | 10 | 162.507 | 1.95 |
-| 2026-12-29T23:27:58.787020+00:00 | BTC/JPY | buy | 0.000237249 | 7.83798e+06 | 2.231 |
-| 2026-12-29T23:27:58.787039+00:00 | USD/JPY | buy | 25 | 162.669 | 4.88 |
 | 2026-12-30T05:59:28.561615+00:00 | USD/JPY | sell | 25 | 162.507 | 4.875 |
 | 2026-12-30T14:02:52.304059+00:00 | BTC/JPY | buy | 0.000308471 | 7.91144e+06 | 2.929 |
 | 2026-12-30T14:02:52.304081+00:00 | USD/JPY | sell | 13 | 162.651 | 2.537 |
@@ -31,6 +28,9 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 | 2026-12-31T01:37:27.027416+00:00 | BTC/JPY | buy | 0.000136197 | 8.1087e+06 | 1.325 |
 | 2026-12-31T01:37:27.027434+00:00 | ETH/JPY | buy | 0.0930782 | 258970 | 28.93 |
 | 2026-12-31T01:37:27.027441+00:00 | USD/JPY | sell | 4 | 162.651 | 0.7807 |
+| 2026-12-31T09:15:22.319317+00:00 | BTC/JPY | sell | 7.04202e-05 | 8.30421e+06 | 0.7017 |
+| 2026-12-31T09:15:22.319339+00:00 | ETH/JPY | buy | 0.0156303 | 266760 | 5.003 |
+| 2026-12-31T09:15:22.319348+00:00 | USD/JPY | buy | 29 | 162.814 | 5.666 |
 
 ## Pipeline
 _incubating: 8 | rejected: 149 | research-only passes: 0 | non-executable passes: 0 | retired: 0_
