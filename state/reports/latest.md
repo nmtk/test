@@ -1,6 +1,6 @@
 # trade — paper report
 
-_generated 2027-01-02T03:18:22.167464+00:00 | cumulative trials: 1,373,407_
+_generated 2027-01-02T11:17:24.536856+00:00 | cumulative trials: 1,373,407_
 
 ## Champions (0)
 _none — waiting for a strategy to clear research → incubation → promotion_
@@ -8,19 +8,18 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 ## Positions
 | symbol | qty | avg |
 |---|---|---|
-| BTC/JPY | 0.000763971 | 7.91841e+06 |
+| BTC/JPY | 0.000780648 | 7.91381e+06 |
 | USD/JPY | 95 | 162.301 |
 
 ## Equity
 | currency | start | current | return | max_dd | points |
 |---|---|---|---|---|---|
-| JPY | 1,000,000 | 994,396 | -0.56% | -0.58% | 1073 |
-| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1073 |
+| JPY | 1,000,000 | 994,389 | -0.56% | -0.58% | 1074 |
+| USD | 10,000 | 10,000 | +0.00% | 0.00% | 1074 |
 
 ## Recent fills
 | time | symbol | side | qty | price | fee |
 |---|---|---|---|---|---|
-| 2027-01-01T06:33:31.493532+00:00 | ETH/JPY | buy | 0.0122192 | 259712 | 3.808 |
 | 2027-01-01T06:33:31.493540+00:00 | USD/JPY | buy | 25 | 162.511 | 4.875 |
 | 2027-01-01T15:43:57.126562+00:00 | BTC/JPY | sell | 7.17441e-05 | 7.9853e+06 | 0.6875 |
 | 2027-01-01T15:43:57.126581+00:00 | ETH/JPY | sell | 0.00599147 | 263161 | 1.892 |
@@ -30,6 +29,7 @@ _none — waiting for a strategy to clear research → incubation → promotion_
 | 2027-01-01T22:06:55.995474+00:00 | USD/JPY | buy | 25 | 162.511 | 4.875 |
 | 2027-01-02T03:18:21.562963+00:00 | BTC/JPY | buy | 7.14795e-05 | 7.71142e+06 | 0.6615 |
 | 2027-01-02T03:18:21.562986+00:00 | ETH/JPY | sell | 0.0843638 | 251805 | 25.49 |
+| 2027-01-02T11:17:24.131346+00:00 | BTC/JPY | buy | 1.66763e-05 | 7.70289e+06 | 0.1541 |
 
 ## Pipeline
 _incubating: 8 | rejected: 149 | research-only passes: 0 | non-executable passes: 0 | retired: 0_
